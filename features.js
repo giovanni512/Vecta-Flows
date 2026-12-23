@@ -262,8 +262,10 @@ function workspaceState() {
 function saveWorkspaceState() {
   try {
     localStorage.setItem(workspaceKey, JSON.stringify(workspaceState()));
+    return true;
   } catch {
-    console.warn("Werkruimte-instellingen konden niet worden opgeslagen.");
+    alert("Werkruimte-instellingen konden niet worden opgeslagen.");
+    return false;
   }
 }
 
@@ -284,6 +286,9 @@ function renderPrivacy(project) {
   select.disabled = project.owner !== currentUser;
   label.textContent = project.visibility === "private" ? "🔒 Alleen " + project.owner : "● Gedeeld";
   label.className = "visibility-label " + project.visibility;
+  const remove = document.getElementById("delete-project");
+  remove.disabled = project.owner !== currentUser;
+  remove.title = remove.disabled ? "Alleen de eigenaar kan dit bord verwijderen" : "Project verwijderen";
 }
 
 function setVisibility(value) {
@@ -351,6 +356,57 @@ function renameProject() {
   render();
 }
 
+// Verwijder bewust: eerst bevestigen, daarna persistent opslaan.
+function deleteProject() {
+  const project = getProject();
+  if (!project || project.owner !== currentUser) return;
+  const taskCount = project.tasks.length;
+  const message = 'Project "' + project.name + '" verwijderen? ' +
+    taskCount + ' taken, inclusief subitems, opmerkingen, archief en bestanden, worden definitief verwijderd. ' +
+    'Maak zo nodig eerst een back-up.';
+  if (!confirm(message)) return;
+  const previous = projects;
+  projects = projects.filter(item => item.id !== project.id);
+  if (!saveProjects()) {
+    projects = previous;
+    return;
+  }
+  activeProjectId = null;
+  expandedTasks.clear();
+  expandedSubComments.clear();
+  collapsedGroups.clear();
+  detailTaskId = null;
+  resetWorkspaceFilters();
+  ensureAccessibleProject();
+  render();
+}
+
+function deleteWorkspace() {
+  const workspace = getWorkspace();
+  // Controleer ook privéborden die niet zichtbaar zijn voor de demo-gebruiker.
+  if (projects.some(project => project.workspaceId === workspace.id)) {
+    alert("Verplaats of verwijder eerst alle projecten in deze werkruimte. Een werkruimte met borden kan niet worden verwijderd.");
+    return;
+  }
+  if (workspaces.length <= 1) {
+    alert("Vecta Flows heeft altijd minimaal één werkruimte nodig. Maak eerst een nieuwe werkruimte aan of wijzig de naam van deze.");
+    return;
+  }
+  if (!confirm('De lege werkruimte "' + workspace.name + '" definitief verwijderen?')) return;
+  const previous = workspaceState();
+  workspaces = workspaces.filter(item => item.id !== workspace.id);
+  activeWorkspaceId = workspaces[0].id;
+  activeProjectId = projects.find(project => project.workspaceId === activeWorkspaceId && canSeeProject(project))?.id || null;
+  if (!saveWorkspaceState()) {
+    workspaces = previous.workspaces;
+    activeWorkspaceId = previous.activeWorkspaceId;
+    activeProjectId = previous.activeProjectId;
+    return;
+  }
+  resetWorkspaceFilters();
+  render();
+}
+
 function moveProject(id) {
   const project = getProject();
   if (!project || !id || id === project.workspaceId ||
@@ -401,6 +457,8 @@ function initWorkspaces() {
   document.getElementById("new-workspace").addEventListener("click", createWorkspace);
   document.getElementById("rename-workspace").addEventListener("click", renameWorkspace);
   document.getElementById("rename-project").addEventListener("click", renameProject);
+  document.getElementById("delete-project").addEventListener("click", deleteProject);
+  document.getElementById("delete-workspace").addEventListener("click", deleteWorkspace);
   document.getElementById("move-project").addEventListener("change", event => moveProject(event.target.value));
   document.getElementById("empty-new-project").addEventListener("click", () => document.getElementById("new-project").click());
 }
@@ -859,7 +917,7 @@ function validBackup(data) {
   const str = value => typeof value === "string";
   const ids = new Set();
   const unique = id => str(id) && id.length > 0 && !ids.has(id) && !!ids.add(id);
-  return data && data.version === 1 && Array.isArray(data.projects) && data.projects.length > 0 &&
+  return data && data.version === 1 && Array.isArray(data.projects) &&
     data.projects.every(project =>
       project && unique(project.id) && str(project.name) &&
       Array.isArray(project.groups) && project.groups.length > 0 && project.groups.every(str) &&

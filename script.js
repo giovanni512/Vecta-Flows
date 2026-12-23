@@ -42,7 +42,7 @@ const priorityOptions = [
 function loadProjects() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(saved) && saved.length > 0) return saved;
+    if (Array.isArray(saved)) return saved;
   } catch (error) {
     console.warn("Opgeslagen projecten konden niet worden gelezen.", error);
   }

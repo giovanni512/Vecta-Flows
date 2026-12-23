@@ -12,7 +12,7 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark"><img src="vecta-verde.png" alt="Vecta Verde"></div>
-      <div class="brand-name">FLOWS<small>Project workspace</small></div>
+      <div class="brand-name">FLOWS <span class="brand-dot"></span><small>PROJECT WORKSPACE</small></div>
     </div>
 
     <div class="workspace-picker">
@@ -20,44 +20,44 @@
       <label class="sr-only" for="workspace-select">Kies werkruimte</label>
       <select id="workspace-select"></select>
       <div class="workspace-actions">
-        <button id="new-workspace" class="new-project" type="button">+ Werkruimte</button>
-        <button id="rename-workspace" class="new-project" type="button" aria-label="Werkruimte hernoemen">✎</button>
+        <button id="new-workspace" class="new-project" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Werkruimte</span></button>
+        <button id="rename-workspace" class="new-project" type="button" aria-label="Werkruimte hernoemen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6zM14 5l5 5"/></svg></button>
+        <button id="delete-workspace" class="new-project danger-icon" type="button" aria-label="Werkruimte verwijderen" title="Werkruimte verwijderen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
       </div>
     </div>
 
     <p class="side-label">PROJECTEN <span id="workspace-project-count"></span></p>
     <nav id="project-list" aria-label="Projecten"></nav>
-    <button id="new-project" class="new-project" type="button">+ Nieuw project</button>
+    <button id="new-project" class="new-project" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nieuw project</span></button>
     <div class="sidebar-footer">
       <button id="backup-export" class="new-project" type="button">↓ Back-up exporteren</button>
       <button id="backup-import" class="new-project" type="button">↑ Back-up importeren</button>
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
-      <p>Lokale proefversie · privé is alleen een demo-weergave</p>
+      <p class="local-note"><span class="online-dot"></span> Lokale proefversie<br><small>Privé is een demo-weergave.</small></p>
     </div>
   </aside>
 
   <main>
     <header class="page-header">
       <div>
-        <p class="eyebrow">VECTA FLOWS <span> / </span> <span id="workspace-location">WERKRUIMTE</span></p>
+        <p class="eyebrow breadcrumb"><span>Vecta Flows</span><span class="crumb-separator">›</span><span id="workspace-location">Werkruimte</span></p>
         <h1 id="project-title"></h1>
         <p class="muted" id="project-subtitle">Alle taken, deadlines en voortgang op één plek.</p>
         <div class="project-tools" id="project-tools">
-          <button type="button" class="small-button" id="rename-project">✎ Projectnaam</button>
+          <button type="button" class="small-button" id="rename-project"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6zM14 5l5 5"/></svg><span>Projectnaam</span></button>
           <select id="move-project" aria-label="Project verplaatsen naar werkruimte"></select>
           <select id="project-visibility" aria-label="Zichtbaarheid bord">
             <option value="shared">Gedeeld bord</option>
             <option value="private">Privébord</option>
           </select>
           <span id="visibility-label" class="visibility-label"></span>
+          <button id="delete-project" class="small-button danger-button" type="button" title="Project verwijderen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg><span>Verwijderen</span></button>
         </div>
       </div>
       <div class="header-tools">
-        <label class="demo-user">Demo-gebruiker
-          <select id="demo-user"></select>
-        </label>
-        <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen">🔔 <span id="notification-count">0</span></button>
-        <span class="badge">VERSIE 1.3</span>
+        <div class="account-chip"><span class="account-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg></span><label class="demo-user">Demo-gebruiker<select id="demo-user"></select></label></div>
+        <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span id="notification-count">0</span></button>
+        <span class="badge">VERSIE 1.4</span>
       </div>
     </header>
 
@@ -65,23 +65,23 @@
       <div class="empty-icon">▦</div>
       <h2>Een lege werkruimte, klaar voor nieuwe ideeën.</h2>
       <p>Maak je eerste project in deze werkruimte om taken te kunnen toevoegen.</p>
-      <button id="empty-new-project" class="primary" type="button">+ Nieuw project</button>
+      <button id="empty-new-project" class="primary" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nieuw project</span></button>
     </section>
     <section class="summary" id="project-summary" aria-label="Projectvoortgang">
       <div class="card">
-        <span>Totaal taken</span>
+        <div class="kpi-top"><span>Totaal taken</span><span class="kpi-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/></svg></span></div>
         <strong id="total-count">0</strong>
       </div>
       <div class="card">
-        <span>In uitvoering</span>
+        <div class="kpi-top"><span>In uitvoering</span><span class="kpi-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span></div>
         <strong id="working-count">0</strong>
       </div>
       <div class="card">
-        <span>Afgerond</span>
+        <div class="kpi-top"><span>Afgerond</span><span class="kpi-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span></div>
         <strong id="done-count">0</strong>
       </div>
       <div class="card progress-card">
-        <span>Projectvoortgang</span>
+        <div class="kpi-top"><span>Projectvoortgang</span><span class="kpi-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 6-6 4 4 8-8M15 7h6v6"/></svg></span></div>
         <strong id="progress-value">0%</strong>
         <div class="progress-track"><div id="progress-bar"></div></div>
       </div>
@@ -89,31 +89,28 @@
 
     <section class="board" id="project-board">
       <div class="board-header">
-        <div>
-          <h2>Takenbord</h2>
-          <p class="muted">Werk samen in je eigen proces. Alle weergaven gebruiken dezelfde taken.</p>
-        </div>
-        <input id="search" type="search" placeholder="Zoek taken, naam of subitem..." aria-label="Zoek taken">
+        <div class="board-heading"><div class="board-symbol"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/></svg></div><div><h2>Takenbord</h2><p class="muted">Beheer je taken in het overzicht dat bij je past.</p></div></div>
+        <div class="search-wrap"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="Zoeken in dit project..." aria-label="Zoek taken"></div>
       </div>
 
       <div class="board-toolbar">
         <nav class="tabs" aria-label="Bordweergave">
-          <button type="button" class="view-tab active" data-view="table">▤ Tabel</button>
-          <button type="button" class="view-tab" data-view="kanban">▥ Kanban</button>
-          <button type="button" class="view-tab" data-view="calendar">▦ Kalender</button>
-          <button type="button" class="view-tab" data-view="archive">▣ Archief <span id="archive-count">0</span></button>
+          <button type="button" class="view-tab active" data-view="table"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/></svg><span>Tabel</span></button>
+          <button type="button" class="view-tab" data-view="kanban"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="14" rx="1"/></svg><span>Kanban</span></button>
+          <button type="button" class="view-tab" data-view="calendar"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h1M12 14h1M16 14h1M8 17h1M12 17h1"/></svg><span>Kalender</span></button>
+          <button type="button" class="view-tab" data-view="archive"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M9 13h6"/></svg><span>Archief</span><span id="archive-count">0</span></button>
         </nav>
         <div class="toolbar-actions">
-          <button id="add-group" class="small-button" type="button">+ Groep</button>
-          <button id="add-step" class="small-button" type="button">+ Stap</button>
+          <button id="add-group" class="small-button" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Groep</span></button>
+          <button id="add-step" class="small-button" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Stap</span></button>
         </div>
-        <select id="deadline-filter" aria-label="Deadlinefilter">
+        <div class="filter-wrap"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/><circle cx="7" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="2" fill="currentColor" stroke="none"/></svg><select id="deadline-filter" aria-label="Deadlinefilter">
           <option value="all">Alle deadlines</option>
           <option value="overdue">Te laat</option>
           <option value="today">Vandaag</option>
           <option value="soon">Komende 7 dagen</option>
           <option value="none">Geen deadline</option>
-        </select>
+        </select></div>
       </div>
 
       <form id="task-form" class="add-form">
