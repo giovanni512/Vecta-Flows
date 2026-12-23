@@ -134,6 +134,170 @@ function taskDetailButton(task) {
 }
 
 
+// Werkruimtes - bestaande projecten blijven in dezelfde browseropslag.
+const workspaceKey = "vecta-flows-workspaces-v1";
+const standardWorkspace = { id: "ws-standard", name: "Algemene werkruimte" };
+let workspaces = [{ ...standardWorkspace }];
+let activeWorkspaceId = standardWorkspace.id;
+
+function cleanWorkspaceState(state) {
+  const candidates = Array.isArray(state?.workspaces) ? state.workspaces : [];
+  const ids = new Set();
+  const names = new Set();
+  const valid = candidates.filter(item => {
+    if (!item || typeof item.id !== "string" || typeof item.name !== "string" ||
+        !item.id || !item.name.trim() || ids.has(item.id) || names.has(item.name.trim().toLowerCase())) return false;
+    ids.add(item.id);
+    names.add(item.name.trim().toLowerCase());
+    return true;
+  });
+  return {
+    workspaces: valid.length ? valid.map(item => ({ id: item.id, name: item.name.trim() })) : [{ ...standardWorkspace }],
+    activeWorkspaceId: state?.activeWorkspaceId,
+    activeProjectId: state?.activeProjectId
+  };
+}
+
+function loadWorkspaceState(state) {
+  const result = cleanWorkspaceState(state);
+  workspaces = result.workspaces;
+  let changed = false;
+  projects.forEach(project => {
+    if (!workspaces.some(workspace => workspace.id === project.workspaceId)) {
+      project.workspaceId = workspaces[0].id;
+      changed = true;
+    }
+  });
+  activeWorkspaceId = workspaces.some(w => w.id === result.activeWorkspaceId) ?
+    result.activeWorkspaceId : workspaces[0].id;
+  const members = projects.filter(project => project.workspaceId === activeWorkspaceId);
+  activeProjectId = members.some(project => project.id === result.activeProjectId) ?
+    result.activeProjectId : members[0]?.id || null;
+  if (changed) saveProjects();
+}
+
+function workspaceState() {
+  return { workspaces, activeWorkspaceId, activeProjectId };
+}
+
+function saveWorkspaceState() {
+  try {
+    localStorage.setItem(workspaceKey, JSON.stringify(workspaceState()));
+  } catch {
+    console.warn("Werkruimte-instellingen konden niet worden opgeslagen.");
+  }
+}
+
+function getWorkspace() {
+  return workspaces.find(workspace => workspace.id === activeWorkspaceId) || workspaces[0];
+}
+
+function workspaceName(id) {
+  return workspaces.find(workspace => workspace.id === id)?.name || "Algemene werkruimte";
+}
+
+function resetWorkspaceFilters() {
+  activeView = "table";
+  document.getElementById("search").value = "";
+  document.getElementById("deadline-filter").value = "all";
+}
+
+function switchWorkspace(id) {
+  if (!workspaces.some(workspace => workspace.id === id)) return;
+  activeWorkspaceId = id;
+  activeProjectId = projects.find(project => project.workspaceId === id)?.id || null;
+  resetWorkspaceFilters();
+  render();
+}
+
+function createWorkspace() {
+  const name = prompt("Hoe heet de nieuwe werkruimte?")?.trim();
+  if (!name) return;
+  if (workspaces.some(w => w.name.toLowerCase() === name.toLowerCase())) {
+    alert("Deze werkruimte bestaat al.");
+    return;
+  }
+  const workspace = { id: "ws-" + newId(), name: name.slice(0, 80) };
+  workspaces.push(workspace);
+  switchWorkspace(workspace.id);
+}
+
+function renameWorkspace() {
+  const workspace = getWorkspace();
+  const name = prompt("Nieuwe naam:", workspace.name)?.trim();
+  if (!name || name === workspace.name) return;
+  if (workspaces.some(w => w.id !== workspace.id && w.name.toLowerCase() === name.toLowerCase())) {
+    alert("Deze werkruimtenaam bestaat al.");
+    return;
+  }
+  workspace.name = name.slice(0, 80);
+  render();
+}
+
+function renameProject() {
+  const project = getProject();
+  if (!project) return;
+  const name = prompt("Nieuwe projectnaam:", project.name)?.trim();
+  if (!name) return;
+  project.name = name.slice(0, 100);
+  saveProjects();
+  render();
+}
+
+function moveProject(id) {
+  const project = getProject();
+  if (!project || !id || id === project.workspaceId ||
+      !workspaces.some(workspace => workspace.id === id)) return;
+  const previous = project.workspaceId;
+  project.workspaceId = id;
+  if (!saveProjects()) {
+    project.workspaceId = previous;
+    render();
+    return;
+  }
+  activeWorkspaceId = id;
+  activeProjectId = project.id;
+  resetWorkspaceFilters();
+  render();
+}
+
+function renderWorkspaces() {
+  const select = document.getElementById("workspace-select");
+  const move = document.getElementById("move-project");
+  select.replaceChildren();
+  move.replaceChildren();
+  const placeholder = element("option", "", "Verplaats project naar...");
+  placeholder.value = "";
+  move.appendChild(placeholder);
+  workspaces.forEach(workspace => {
+    const option = element("option", "", workspace.name);
+    option.value = workspace.id;
+    select.appendChild(option);
+    if (workspace.id !== activeWorkspaceId) {
+      const other = element("option", "", workspace.name);
+      other.value = workspace.id;
+      move.appendChild(other);
+    }
+  });
+  select.value = activeWorkspaceId;
+  move.value = "";
+  move.disabled = workspaces.length < 2;
+  document.getElementById("workspace-location").textContent = getWorkspace().name;
+}
+
+function initWorkspaces() {
+  let state;
+  try { state = JSON.parse(localStorage.getItem(workspaceKey)); }
+  catch { state = null; }
+  loadWorkspaceState(state);
+  document.getElementById("workspace-select").addEventListener("change", event => switchWorkspace(event.target.value));
+  document.getElementById("new-workspace").addEventListener("click", createWorkspace);
+  document.getElementById("rename-workspace").addEventListener("click", renameWorkspace);
+  document.getElementById("rename-project").addEventListener("click", renameProject);
+  document.getElementById("move-project").addEventListener("change", event => moveProject(event.target.value));
+  document.getElementById("empty-new-project").addEventListener("click", () => document.getElementById("new-project").click());
+}
+
 // Projectspecifieke processtappen, naast de vier standaardstatussen.
 function stepOptions(project) {
   const custom = project.steps.map(step => [step.id, step.label]);
@@ -539,12 +703,13 @@ function renderNotifications() {
   notifications.forEach(({ project, task, subitem, comment, key }) => {
     const card = element("div", "notification-card" + (readNotifications.includes(key) ? "" : " unread"));
     card.append(element("strong", "", comment.author + " heeft je getagd"),
-      element("p", "", project.name + " / " + task.name + (subitem ? " / " + subitem.name : "")),
+      element("p", "", workspaceName(project.workspaceId) + " / " + project.name + " / " + task.name + (subitem ? " / " + subitem.name : "")),
       element("small", "file-meta", dateTime(comment.createdAt)),
       actionButton("Open taak", () => {
         if (!readNotifications.includes(key)) readNotifications.push(key);
         saveSettings();
         document.getElementById("notification-dialog").close();
+        activeWorkspaceId = project.workspaceId;
         activeProjectId = project.id;
         activeView = task.archived ? "archive" : "table";
         document.getElementById("search").value = "";
@@ -562,7 +727,7 @@ function renderNotifications() {
 
 // Back-ups bevatten alle projectgegevens, inclusief bijlagen.
 function exportBackup() {
-  const backup = { version: 1, projects, settings: { currentUser, readNotifications } };
+  const backup = { version: 1, projects, workspaceState: workspaceState(), settings: { currentUser, readNotifications } };
   downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
     "vecta-flows-backup-" + dateKey(new Date()) + ".json");
 }
@@ -601,7 +766,7 @@ async function importBackup(file) {
   if (file.size > 4 * 1024 * 1024) { alert("Back-up is te groot."); return; }
   try {
     const data = JSON.parse(await file.text());
-    if (!validBackup(data)) { alert("Dit is geen geldige Vecta Flows 1.0-back-up."); return; }
+    if (!validBackup(data)) { alert("Dit is geen geldige Vecta Flows-back-up."); return; }
     if (!confirm("De back-up vervangt alle huidige lokale projecten. Heb je zo nodig eerst een export gemaakt?")) return;
     const incoming = prepareProjects(data.projects);
     localStorage.setItem(storageKey, JSON.stringify(incoming));
@@ -611,7 +776,8 @@ async function importBackup(file) {
       data.settings.readNotifications.filter(item => typeof item === "string") : [];
     saveSettings();
     document.getElementById("demo-user").value = currentUser;
-    activeProjectId = projects[0].id;
+    loadWorkspaceState(data.workspaceState);
+    saveWorkspaceState();
     activeView = "table";
     expandedTasks.clear();
     expandedSubComments.clear();
@@ -624,6 +790,7 @@ async function importBackup(file) {
 
 // Nieuwe knoppen eenmalig verbinden.
 function initFeatures() {
+  initWorkspaces();
   try {
     const settings = JSON.parse(localStorage.getItem(settingsKey));
     if (demoUsers.includes(settings?.currentUser)) currentUser = settings.currentUser;

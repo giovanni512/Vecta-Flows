@@ -50,7 +50,7 @@ function loadProjects() {
 }
 
 let projects = prepareProjects(loadProjects());
-let activeProjectId = projects[0].id;
+let activeProjectId = projects[0]?.id || null;
 let activeView = "table";
 const expandedTasks = new Set();
 
@@ -73,7 +73,7 @@ function saveProjects() {
 }
 
 function getProject() {
-  return projects.find(project => project.id === activeProjectId);
+  return projects.find(project => project.id === activeProjectId && project.workspaceId === activeWorkspaceId);
 }
 
 function newId() {
@@ -85,7 +85,10 @@ function renderProjects() {
   const list = document.getElementById("project-list");
   list.replaceChildren();
 
-  projects.forEach(project => {
+  const visible = projects.filter(project => project.workspaceId === activeWorkspaceId);
+  document.getElementById("workspace-project-count").textContent = visible.length;
+  if (!visible.length) list.appendChild(element("p", "workspace-no-projects", "Nog geen projecten."));
+  visible.forEach(project => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "project-button";
@@ -460,6 +463,7 @@ function renderKanban(tasks) {
 }
 
 function renderTasks() {
+  if (!getProject()) return;
   const tasks = visibleTasks();
   const isKanban = activeView === "kanban";
   const isArchive = activeView === "archive";
@@ -498,11 +502,24 @@ function renderTasks() {
 }
 
 function render() {
-  document.getElementById("project-title").textContent = getProject().name;
+  const project = getProject();
+  renderWorkspaces();
   renderProjects();
-  renderGroupOptions();
-  renderSummary();
-  renderTasks();
+  saveWorkspaceState();
+
+  document.getElementById("project-title").textContent = project ? project.name : getWorkspace().name;
+  document.getElementById("project-subtitle").textContent = project
+    ? "Alle taken, deadlines en voortgang op één plek."
+    : "Hier beheer je de projecten in deze werkruimte.";
+  document.getElementById("workspace-empty").hidden = !!project;
+  document.getElementById("project-summary").hidden = !project;
+  document.getElementById("project-board").hidden = !project;
+  document.getElementById("project-tools").hidden = !project;
+  if (project) {
+    renderGroupOptions();
+    renderSummary();
+    renderTasks();
+  }
   renderNotifications();
 }
 
@@ -511,7 +528,7 @@ document.getElementById("task-form").addEventListener("submit", event => {
   event.preventDefault();
   const input = document.getElementById("task-name");
   const name = input.value.trim();
-  if (!name) return;
+  if (!name || !getProject()) return;
 
   getProject().tasks.push({
     id: newId(),
@@ -539,7 +556,7 @@ document.getElementById("new-project").addEventListener("click", () => {
   const name = prompt("Hoe heet je nieuwe project?");
   if (!name || !name.trim()) return;
 
-  const project = { id: newId(), name: name.trim(), groups: ["Algemeen"], steps: [], tasks: [] };
+  const project = { id: newId(), name: name.trim(), workspaceId: activeWorkspaceId, groups: ["Algemeen"], steps: [], tasks: [] };
   projects.push(project);
   activeProjectId = project.id;
   activeView = "table";

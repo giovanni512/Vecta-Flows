@@ -15,7 +15,17 @@
       <div class="brand-name">FLOWS<small>Project workspace</small></div>
     </div>
 
-    <p class="side-label">MIJN PROJECTEN</p>
+    <div class="workspace-picker">
+      <p class="side-label">WERKRUIMTES</p>
+      <label class="sr-only" for="workspace-select">Kies werkruimte</label>
+      <select id="workspace-select"></select>
+      <div class="workspace-actions">
+        <button id="new-workspace" class="new-project" type="button">+ Werkruimte</button>
+        <button id="rename-workspace" class="new-project" type="button" aria-label="Werkruimte hernoemen">✎</button>
+      </div>
+    </div>
+
+    <p class="side-label">PROJECTEN <span id="workspace-project-count"></span></p>
     <nav id="project-list" aria-label="Projecten"></nav>
     <button id="new-project" class="new-project" type="button">+ Nieuw project</button>
     <div class="sidebar-footer">
@@ -29,20 +39,30 @@
   <main>
     <header class="page-header">
       <div>
-        <p class="eyebrow">VECTA FLOWS <span> / </span> PROJECTOVERZICHT</p>
+        <p class="eyebrow">VECTA FLOWS <span> / </span> <span id="workspace-location">WERKRUIMTE</span></p>
         <h1 id="project-title"></h1>
-        <p class="muted">Alle taken, deadlines en voortgang op één plek.</p>
+        <p class="muted" id="project-subtitle">Alle taken, deadlines en voortgang op één plek.</p>
+        <div class="project-tools" id="project-tools">
+          <button type="button" class="small-button" id="rename-project">✎ Projectnaam</button>
+          <select id="move-project" aria-label="Project verplaatsen naar werkruimte"></select>
+        </div>
       </div>
       <div class="header-tools">
         <label class="demo-user">Demo-gebruiker
           <select id="demo-user"></select>
         </label>
         <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen">🔔 <span id="notification-count">0</span></button>
-        <span class="badge">VERSIE 1.1</span>
+        <span class="badge">VERSIE 1.2</span>
       </div>
     </header>
 
-    <section class="summary" aria-label="Projectvoortgang">
+    <section id="workspace-empty" class="workspace-empty" hidden>
+      <div class="empty-icon">▦</div>
+      <h2>Een lege werkruimte, klaar voor nieuwe ideeën.</h2>
+      <p>Maak je eerste project in deze werkruimte om taken te kunnen toevoegen.</p>
+      <button id="empty-new-project" class="primary" type="button">+ Nieuw project</button>
+    </section>
+    <section class="summary" id="project-summary" aria-label="Projectvoortgang">
       <div class="card">
         <span>Totaal taken</span>
         <strong id="total-count">0</strong>
@@ -62,7 +82,7 @@
       </div>
     </section>
 
-    <section class="board">
+    <section class="board" id="project-board">
       <div class="board-header">
         <div>
           <h2>Takenbord</h2>
