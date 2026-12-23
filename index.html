@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Flowday</title>
+  <title>Vecta Flows</title>
   <link rel="stylesheet" href="style.css">
   <script src="features.js" defer></script>
   <script src="script.js" defer></script>
@@ -11,8 +11,8 @@
 <body>
   <aside class="sidebar">
     <div class="brand">
-      <span class="logo">F</span>
-      <div>Flowday<small>Werkruimte</small></div>
+      <div class="brand-mark"><img src="vecta-verde.png" alt="Vecta Verde"></div>
+      <div class="brand-name">FLOWS<small>Project workspace</small></div>
     </div>
 
     <p class="side-label">MIJN PROJECTEN</p>
@@ -29,7 +29,7 @@
   <main>
     <header class="page-header">
       <div>
-        <p class="eyebrow">PROJECTBEHEER / OVERZICHT</p>
+        <p class="eyebrow">VECTA FLOWS <span> / </span> PROJECTOVERZICHT</p>
         <h1 id="project-title"></h1>
         <p class="muted">Alle taken, deadlines en voortgang op één plek.</p>
       </div>
@@ -38,7 +38,7 @@
           <select id="demo-user"></select>
         </label>
         <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen">🔔 <span id="notification-count">0</span></button>
-        <span class="badge">PROEFVERSIE 1.1</span>
+        <span class="badge">VERSIE 1.1</span>
       </div>
     </header>
 
@@ -66,7 +66,7 @@
       <div class="board-header">
         <div>
           <h2>Takenbord</h2>
-          <p class="muted">Klik op een veld om het aan te passen.</p>
+          <p class="muted">Werk samen in je eigen proces. Alle weergaven gebruiken dezelfde taken.</p>
         </div>
         <input id="search" type="search" placeholder="Zoek taken, naam of subitem..." aria-label="Zoek taken">
       </div>
@@ -78,7 +78,10 @@
           <button type="button" class="view-tab" data-view="calendar">▦ Kalender</button>
           <button type="button" class="view-tab" data-view="archive">▣ Archief <span id="archive-count">0</span></button>
         </nav>
-        <button id="add-group" class="small-button" type="button">+ Groep</button>
+        <div class="toolbar-actions">
+          <button id="add-group" class="small-button" type="button">+ Groep</button>
+          <button id="add-step" class="small-button" type="button">+ Stap</button>
+        </div>
         <select id="deadline-filter" aria-label="Deadlinefilter">
           <option value="all">Alle deadlines</option>
           <option value="overdue">Te laat</option>

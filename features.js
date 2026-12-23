@@ -1,6 +1,6 @@
-// Flowday - groepen, kalender, taakdetails en demo-meldingen.
+// Vecta Flows - groepen, kalender, taakdetails en demo-meldingen.
 const demoUsers = ["Giovanni", "Eelko", "Rico", "Jan-Peter"];
-const settingsKey = "flowday-settings-v1";
+const settingsKey = "vecta-flows-settings-v1";
 const collapsedGroups = new Set();
 const maxFileSize = 512 * 1024;
 const maxAttachments = 1500 * 1024;
@@ -30,12 +30,18 @@ function prepareProjects(data) {
     if (!Array.isArray(project.groups) || !project.groups.length) {
       project.groups = ["Algemeen"];
     }
+    if (!Array.isArray(project.steps)) project.steps = [];
     project.tasks.forEach(task => {
       if (!project.groups.includes(task.group)) task.group = project.groups[0];
       if (typeof task.description !== "string") task.description = "";
       if (!Array.isArray(task.comments)) task.comments = [];
       if (!Array.isArray(task.attachments)) task.attachments = [];
       if (!Array.isArray(task.subitems)) task.subitems = [];
+      task.subitems.forEach(item => {
+        if (typeof item.status !== "string") item.status = item.done ? "done" : "todo";
+        if (!Array.isArray(item.comments)) item.comments = [];
+        item.done = item.status === "done";
+      });
       if (typeof task.archived !== "boolean") task.archived = false;
     });
   });
@@ -125,6 +131,31 @@ function renderGroupedTable(tasks, addRow) {
 
 function taskDetailButton(task) {
   return actionButton("↗ Details", () => openTask(task.id), "detail-link");
+}
+
+
+// Projectspecifieke processtappen, naast de vier standaardstatussen.
+function stepOptions(project) {
+  const custom = project.steps.map(step => [step.id, step.label]);
+  return [statusOptions[0], statusOptions[1], ...custom, statusOptions[2], statusOptions[3]];
+}
+
+function addStep() {
+  const input = prompt("Hoe heet de nieuwe processtap? Bijvoorbeeld 'Wacht op controle'.");
+  const label = input?.trim();
+  if (!label) return;
+  const project = getProject();
+  if (stepOptions(project).some(([, name]) => name.toLowerCase() === label.toLowerCase())) {
+    alert("Deze stap bestaat al.");
+    return;
+  }
+  project.steps.push({ id: "step-" + newId(), label: label.slice(0, 60) });
+  saveProjects();
+  render();
+}
+
+function stepClass(value) {
+  return ["todo", "working", "done", "blocked"].includes(value) ? value : "custom-step";
 }
 
 // Kalender: deadlines uit hetzelfde takenbestand.
@@ -413,14 +444,81 @@ function viewAttachment(file) {
   } catch { alert("Bestand kon niet worden bekeken."); }
 }
 
+
+// Een zelfstandig opmerkingenlogboek per subitem.
+const expandedSubComments = new Set();
+
+function makeSubComments(task, item, locked) {
+  const section = element("details", "subcomment-panel");
+  section.open = expandedSubComments.has(item.id);
+  section.addEventListener("toggle", () => {
+    if (section.open) expandedSubComments.add(item.id);
+    else expandedSubComments.delete(item.id);
+  });
+  const title = element("summary");
+  const list = element("div", "subcomment-list");
+
+  function update() {
+    title.textContent = "Opmerkingen (" + item.comments.length + ")";
+    list.replaceChildren();
+    [...item.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach(comment => {
+      const box = element("article", "subcomment-card");
+      const meta = element("div", "comment-meta");
+      meta.append(element("strong", "", comment.author), element("time", "", dateTime(comment.createdAt)));
+      const text = element("p", "comment-text");
+      appendMentions(text, comment.text);
+      box.append(meta, text);
+      list.appendChild(box);
+    });
+  }
+
+  update();
+  section.append(title, list);
+  if (!locked) {
+    const form = element("form", "subcomment-form");
+    const input = element("textarea");
+    input.placeholder = "Opmerking schrijven, bijvoorbeeld @Eelko";
+    input.setAttribute("aria-label", "Opmerking bij subitem");
+    input.required = true;
+    input.maxLength = 4000;
+    const submit = element("button", "small-button", "Plaatsen");
+    submit.type = "submit";
+    form.append(input, submit);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      item.comments.push({
+        id: newId(), author: currentUser, createdAt: new Date().toISOString(),
+        text, mentions: getMentions(text)
+      });
+      if (!saveProjects()) {
+        item.comments.pop();
+        return;
+      }
+      input.value = "";
+      expandedSubComments.add(item.id);
+      update();
+      renderNotifications();
+      if (document.getElementById("task-dialog").open) renderTasks();
+    });
+    section.appendChild(form);
+  }
+  return section;
+}
+
 // Meldingen afleiden uit opmerkingen, voor de actieve demo-gebruiker.
 function getNotifications() {
   const list = [];
-  projects.forEach(project => project.tasks.forEach(task => task.comments.forEach(comment => {
-    if (comment.author !== currentUser && comment.mentions.includes(currentUser)) {
-      list.push({ project, task, comment, key: currentUser + "|" + comment.id });
-    }
-  })));
+  projects.forEach(project => project.tasks.forEach(task => {
+    const collect = (comments, subitem = null) => comments.forEach(comment => {
+      if (comment.author !== currentUser && comment.mentions.includes(currentUser)) {
+        list.push({ project, task, subitem, comment, key: currentUser + "|" + comment.id });
+      }
+    });
+    collect(task.comments);
+    task.subitems.forEach(item => collect(item.comments, item));
+  }));
   return list.sort((a, b) => b.comment.createdAt.localeCompare(a.comment.createdAt));
 }
 
@@ -438,10 +536,10 @@ function renderNotifications() {
   list.replaceChildren();
   if (!notifications.length) list.appendChild(element("p", "muted", "Geen meldingen voor " + currentUser + "."));
 
-  notifications.forEach(({ project, task, comment, key }) => {
+  notifications.forEach(({ project, task, subitem, comment, key }) => {
     const card = element("div", "notification-card" + (readNotifications.includes(key) ? "" : " unread"));
     card.append(element("strong", "", comment.author + " heeft je getagd"),
-      element("p", "", project.name + " / " + task.name),
+      element("p", "", project.name + " / " + task.name + (subitem ? " / " + subitem.name : "")),
       element("small", "file-meta", dateTime(comment.createdAt)),
       actionButton("Open taak", () => {
         if (!readNotifications.includes(key)) readNotifications.push(key);
@@ -452,6 +550,10 @@ function renderNotifications() {
         document.getElementById("search").value = "";
         document.getElementById("deadline-filter").value = "all";
         render();
+        if (subitem) {
+          expandedTasks.add(task.id);
+          expandedSubComments.add(subitem.id);
+        }
         openTask(task.id);
       }));
     list.appendChild(card);
@@ -462,7 +564,7 @@ function renderNotifications() {
 function exportBackup() {
   const backup = { version: 1, projects, settings: { currentUser, readNotifications } };
   downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
-    "flowday-backup-" + dateKey(new Date()) + ".json");
+    "vecta-flows-backup-" + dateKey(new Date()) + ".json");
 }
 
 function validBackup(data) {
@@ -473,12 +575,17 @@ function validBackup(data) {
     data.projects.every(project =>
       project && unique(project.id) && str(project.name) &&
       Array.isArray(project.groups) && project.groups.length > 0 && project.groups.every(str) &&
+      (project.steps === undefined || (Array.isArray(project.steps) && project.steps.every(step => step && str(step.id) && str(step.label) && step.id.startsWith("step-")))) &&
       Array.isArray(project.tasks) && project.tasks.every(task =>
         task && unique(task.id) && str(task.name) && str(task.owner) &&
-        ["todo", "working", "done", "blocked"].includes(task.status) &&
+        (["todo", "working", "done", "blocked"].includes(task.status) || (project.steps || []).some(step => step.id === task.status)) &&
         ["low", "normal", "high", "urgent"].includes(task.priority) &&
         str(task.date) && Array.isArray(task.subitems) &&
-        task.subitems.every(item => item && unique(item.id) && str(item.name) && typeof item.done === "boolean") &&
+        task.subitems.every(item => item && unique(item.id) && str(item.name) && typeof item.done === "boolean" &&
+          (item.status === undefined || ["todo", "working", "done", "blocked"].includes(item.status) || (project.steps || []).some(step => step.id === item.status)) &&
+          (item.comments === undefined || (Array.isArray(item.comments) && item.comments.every(comment =>
+            comment && unique(comment.id) && str(comment.author) && str(comment.createdAt) &&
+            str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(str))))) &&
         Array.isArray(task.comments) && task.comments.every(comment =>
           comment && unique(comment.id) && str(comment.author) && str(comment.createdAt) &&
           str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(str)) &&
@@ -494,7 +601,7 @@ async function importBackup(file) {
   if (file.size > 4 * 1024 * 1024) { alert("Back-up is te groot."); return; }
   try {
     const data = JSON.parse(await file.text());
-    if (!validBackup(data)) { alert("Dit is geen geldige Flowday 1.1-back-up."); return; }
+    if (!validBackup(data)) { alert("Dit is geen geldige Vecta Flows 1.0-back-up."); return; }
     if (!confirm("De back-up vervangt alle huidige lokale projecten. Heb je zo nodig eerst een export gemaakt?")) return;
     const incoming = prepareProjects(data.projects);
     localStorage.setItem(storageKey, JSON.stringify(incoming));
@@ -507,6 +614,7 @@ async function importBackup(file) {
     activeProjectId = projects[0].id;
     activeView = "table";
     expandedTasks.clear();
+    expandedSubComments.clear();
     collapsedGroups.clear();
     document.getElementById("search").value = "";
     document.getElementById("deadline-filter").value = "all";
@@ -536,6 +644,7 @@ function initFeatures() {
   });
 
   document.getElementById("add-group").addEventListener("click", addGroup);
+  document.getElementById("add-step").addEventListener("click", addStep);
   document.getElementById("close-task").addEventListener("click", () => {
     document.getElementById("task-dialog").close();
   });

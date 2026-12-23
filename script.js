@@ -24,7 +24,7 @@ const exampleProjects = [
   }
 ];
 
-const storageKey = "vecta-projects-v1";
+const storageKey = "vecta-flows-v1";
 const statusOptions = [
   ["todo", "Te doen"],
   ["working", "In uitvoering"],
@@ -111,7 +111,7 @@ function renderSummary() {
   const tasks = getProject().tasks.filter(task => !task.archived);
   const total = tasks.length;
   const done = tasks.filter(task => task.status === "done").length;
-  const working = tasks.filter(task => task.status === "working").length;
+  const working = tasks.filter(task => task.status === "working" || task.status.startsWith("step-")).length;
   const percent = total ? Math.round(done / total * 100) : 0;
 
   document.getElementById("total-count").textContent = total;
@@ -153,11 +153,11 @@ function makeSelect(task, field, options) {
   });
 
   select.value = task[field];
-  select.className = field + " " + task[field];
+  select.className = field + " " + (field === "status" ? stepClass(task[field]) : task[field]);
 
   select.addEventListener("change", () => {
     task[field] = select.value;
-    select.className = field + " " + select.value;
+    select.className = field + " " + (field === "status" ? stepClass(select.value) : select.value);
     saveProjects();
     render();
   });
@@ -206,6 +206,7 @@ function makeDeadline(task, locked = false) {
   return wrapper;
 }
 
+// Subitems hebben nu dezelfde processtatussen als hoofdtaken.
 function makeSubitems(task, locked = false) {
   const details = document.createElement("details");
   details.className = "task-details";
@@ -214,94 +215,79 @@ function makeSubitems(task, locked = false) {
     if (details.open) expandedTasks.add(task.id);
     else expandedTasks.delete(task.id);
   });
-
   const summary = document.createElement("summary");
   function updateCount() {
-    const done = task.subitems.filter(item => item.done).length;
+    const done = task.subitems.filter(item => item.status === "done").length;
     summary.textContent = "Subitems " + done + "/" + task.subitems.length;
   }
   updateCount();
   details.appendChild(summary);
-
-  const list = document.createElement("div");
-  list.className = "subitems-list";
+  const list = element("div", "subitems-list");
 
   task.subitems.forEach(item => {
-    const row = document.createElement("div");
-    row.className = "subitem";
-    if (item.done) row.classList.add("checked");
-
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = item.done;
-    checkbox.disabled = locked;
-    checkbox.setAttribute("aria-label", "Subitem afvinken");
-
-    const name = document.createElement("input");
+    const block = element("div", "subitem-block");
+    const row = element("div", "subitem");
+    const name = element("input");
     name.type = "text";
     name.value = item.name;
     name.disabled = locked;
     name.setAttribute("aria-label", "Naam subitem");
-
-    checkbox.addEventListener("change", () => {
-      item.done = checkbox.checked;
+    name.addEventListener("change", () => {
+      if (!name.value.trim()) { name.value = item.name; return; }
+      item.name = name.value.trim();
+      saveProjects();
+    });
+    const status = element("select");
+    status.setAttribute("aria-label", "Status subitem");
+    status.disabled = locked;
+    stepOptions(getProject()).forEach(([value, label]) => {
+      const option = element("option", "", label);
+      option.value = value;
+      status.appendChild(option);
+    });
+    status.value = item.status;
+    status.className = "status " + stepClass(item.status);
+    row.classList.toggle("checked", item.done);
+    status.addEventListener("change", () => {
+      item.status = status.value;
+      item.done = item.status === "done";
+      status.className = "status " + stepClass(item.status);
       row.classList.toggle("checked", item.done);
       updateCount();
       saveProjects();
       if (document.getElementById("task-dialog").open) renderTasks();
     });
 
-    name.addEventListener("change", () => {
-      if (!name.value.trim()) {
-        name.value = item.name;
-        return;
-      }
-      item.name = name.value.trim();
-      saveProjects();
-    });
-
-    row.append(checkbox, name);
-
+    row.append(name, status);
     if (!locked) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "delete";
-      remove.textContent = "×";
-      remove.setAttribute("aria-label", "Verwijder subitem");
-      remove.addEventListener("click", () => {
-        if (!confirm("Dit subitem verwijderen?")) return;
+      row.appendChild(actionButton("×", () => {
+        if (!confirm("Dit subitem en de opmerkingen verwijderen?")) return;
         task.subitems = task.subitems.filter(sub => sub.id !== item.id);
         saveProjects();
         renderTasks();
         if (document.getElementById("task-dialog").open && detailTaskId === task.id) renderDetail();
-      });
-      row.appendChild(remove);
+      }, "delete"));
     }
-
-    list.appendChild(row);
+    block.append(row, makeSubComments(task, item, locked));
+    list.appendChild(block);
   });
-
   details.appendChild(list);
 
   if (!locked) {
-    const form = document.createElement("form");
-    form.className = "subitem-form";
-    const field = document.createElement("input");
+    const form = element("form", "subitem-form");
+    const field = element("input");
     field.placeholder = "Nieuw subitem...";
     field.required = true;
     field.setAttribute("aria-label", "Nieuw subitem");
-    const button = document.createElement("button");
+    const button = element("button", "small-button", "+");
     button.type = "submit";
-    button.className = "small-button";
-    button.textContent = "+";
     button.setAttribute("aria-label", "Subitem toevoegen");
     form.append(field, button);
-
     form.addEventListener("submit", event => {
       event.preventDefault();
       const name = field.value.trim();
       if (!name) return;
-      task.subitems.push({ id: newId(), name, done: false });
+      task.subitems.push({ id: newId(), name, done: false, status: "todo", comments: [] });
       expandedTasks.add(task.id);
       saveProjects();
       renderTasks();
@@ -379,7 +365,7 @@ function renderTable(tasks) {
     addCell(row, title);
 
     const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
-    const status = makeSelect(task, "status", statusOptions);
+    const status = makeSelect(task, "status", stepOptions(getProject()));
     const priority = makeSelect(task, "priority", priorityOptions);
     [owner, status, priority].forEach(field => field.disabled = task.archived);
 
@@ -417,7 +403,7 @@ function makeCard(task) {
   const controls = document.createElement("div");
   controls.className = "card-controls";
   controls.append(
-    makeSelect(task, "status", statusOptions),
+    makeSelect(task, "status", stepOptions(getProject())),
     makeSelect(task, "priority", priorityOptions)
   );
 
@@ -430,13 +416,15 @@ function renderKanban(tasks) {
   const board = document.getElementById("kanban-view");
   board.replaceChildren();
 
-  statusOptions.forEach(([status, label]) => {
+  const options = stepOptions(getProject());
+  board.style.setProperty("--kanban-columns", options.length);
+  options.forEach(([status, label]) => {
     const column = document.createElement("section");
     column.className = "kanban-column";
 
     const group = tasks.filter(task => task.status === status);
     const heading = document.createElement("h3");
-    heading.className = "kanban-heading status " + status;
+    heading.className = "kanban-heading status " + stepClass(status);
     heading.textContent = label + " · " + group.length;
     column.appendChild(heading);
 
@@ -483,6 +471,7 @@ function renderTasks() {
   document.getElementById("task-form").hidden = isArchive;
   document.getElementById("deadline-filter").hidden = isArchive;
   document.getElementById("add-group").hidden = isArchive;
+  document.getElementById("add-step").hidden = isArchive;
   document.getElementById("archive-count").textContent =
     getProject().tasks.filter(task => task.archived).length;
 
@@ -550,7 +539,7 @@ document.getElementById("new-project").addEventListener("click", () => {
   const name = prompt("Hoe heet je nieuwe project?");
   if (!name || !name.trim()) return;
 
-  const project = { id: newId(), name: name.trim(), groups: ["Algemeen"], tasks: [] };
+  const project = { id: newId(), name: name.trim(), groups: ["Algemeen"], steps: [], tasks: [] };
   projects.push(project);
   activeProjectId = project.id;
   activeView = "table";
