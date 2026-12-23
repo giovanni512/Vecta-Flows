@@ -73,7 +73,7 @@ function saveProjects() {
 }
 
 function getProject() {
-  return projects.find(project => project.id === activeProjectId && project.workspaceId === activeWorkspaceId);
+  return projects.find(project => project.id === activeProjectId && project.workspaceId === activeWorkspaceId && canSeeProject(project));
 }
 
 function newId() {
@@ -85,7 +85,7 @@ function renderProjects() {
   const list = document.getElementById("project-list");
   list.replaceChildren();
 
-  const visible = projects.filter(project => project.workspaceId === activeWorkspaceId);
+  const visible = projects.filter(project => project.workspaceId === activeWorkspaceId && canSeeProject(project));
   document.getElementById("workspace-project-count").textContent = visible.length;
   if (!visible.length) list.appendChild(element("p", "workspace-no-projects", "Nog geen projecten."));
   visible.forEach(project => {
@@ -98,7 +98,7 @@ function renderProjects() {
       button.setAttribute("aria-current", "page");
     }
 
-    button.textContent = "▦ " + project.name;
+    button.textContent = (project.visibility === "private" ? "🔒 " : "▦ ") + project.name;
     button.addEventListener("click", () => {
       activeProjectId = project.id;
       document.getElementById("deadline-filter").value = "all";
@@ -357,27 +357,159 @@ function visibleTasks() {
   });
 }
 
+function initials(name) {
+  return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join("") || "–";
+}
+
+function makePeople(task) {
+  const wrap = element("div", "people-cell");
+  const avatar = element("span", "person-avatar", initials(task.owner));
+  const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
+  owner.disabled = task.archived;
+  owner.addEventListener("change", () => { avatar.textContent = initials(task.owner); });
+  wrap.append(avatar, owner);
+  return wrap;
+}
+
+function makeStatusRollup(task) {
+  const wrap = element("div", "task-status-wrap");
+  const select = makeSelect(task, "status", stepOptions(getProject()));
+  select.disabled = task.archived;
+  wrap.appendChild(select);
+  if (task.subitems.length) {
+    const bar = element("div", "status-rollup");
+    const counts = {};
+    task.subitems.forEach(item => { counts[item.status] = (counts[item.status] || 0) + 1; });
+    const text = [];
+    stepOptions(getProject()).forEach(([id, label]) => {
+      if (!counts[id]) return;
+      const segment = element("span", "rollup-segment " + stepClass(id));
+      segment.style.flexGrow = counts[id];
+      segment.title = label + ": " + counts[id];
+      text.push(segment.title);
+      bar.appendChild(segment);
+    });
+    bar.setAttribute("aria-label", text.join(", "));
+    bar.title = text.join(", ");
+    wrap.appendChild(bar);
+  }
+  return wrap;
+}
+
+function openSubitem(task, item) {
+  expandedTasks.add(task.id);
+  expandedSubComments.add(item.id);
+  openTask(task.id);
+}
+
+function subitemStatus(task, item) {
+  const status = element("select");
+  status.className = "status " + stepClass(item.status);
+  status.disabled = task.archived;
+  status.setAttribute("aria-label", "Status subitem");
+  stepOptions(getProject()).forEach(([id, label]) => {
+    const option = element("option", "", label);
+    option.value = id;
+    status.appendChild(option);
+  });
+  status.value = item.status;
+  status.addEventListener("change", () => {
+    item.status = status.value;
+    item.done = item.status === "done";
+    saveProjects();
+    renderTasks();
+  });
+  return status;
+}
+
+function renderSubRows(task) {
+  const rows = [];
+  task.subitems.forEach(item => {
+    const row = element("tr", "nested-task-row");
+    const title = element("div", "nested-task-title");
+    const name = makeInput(item, "name", "text", "Naam subitem");
+    name.disabled = task.archived;
+    title.append(element("span", "nested-elbow", "↳"), name);
+    addCell(row, title);
+    addCell(row, element("span", "muted", "Subitem"));
+    addCell(row, subitemStatus(task, item));
+    addCell(row, element("span", "muted", "–"));
+    addCell(row, element("span", "muted", "–"));
+    addCell(row, element("span", "muted", "–"));
+    addCell(row, actionButton("💬 " + item.comments.length, () => openSubitem(task, item), "counter-button"));
+    if (!task.archived) {
+      addCell(row, actionButton("×", () => {
+        if (!confirm("Dit subitem en zijn opmerkingen verwijderen?")) return;
+        task.subitems = task.subitems.filter(sub => sub.id !== item.id);
+        saveProjects();
+        renderTasks();
+      }, "delete"));
+    } else addCell(row, element("span"));
+    rows.push(row);
+  });
+  if (!task.archived) {
+    const row = element("tr", "nested-task-row nested-add-row");
+    const cell = element("td");
+    cell.colSpan = 8;
+    const form = element("form", "inline-task-form");
+    const field = element("input");
+    field.placeholder = "+ Nieuw subitem...";
+    field.required = true;
+    const button = element("button", "inline-submit", "Toevoegen");
+    button.type = "submit";
+    form.append(field, button);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const name = field.value.trim();
+      if (!name) return;
+      task.subitems.push({ id: newId(), name, status: "todo", done: false, comments: [] });
+      saveProjects();
+      renderTasks();
+    });
+    cell.appendChild(form);
+    row.appendChild(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
 function renderTable(tasks) {
   renderGroupedTable(tasks, task => {
-    const row = document.createElement("tr");
-
-    const title = document.createElement("div");
+    const rows = [];
+    const row = element("tr", "main-task-row");
+    const title = element("div", "task-title-cell");
+    const expanded = expandedTasks.has(task.id);
+    const toggle = actionButton(expanded ? "▾" : "▸", () => {
+      if (expandedTasks.has(task.id)) expandedTasks.delete(task.id);
+      else expandedTasks.add(task.id);
+      renderTasks();
+    }, "subitem-chevron");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.title = "Subitems tonen of toevoegen";
     const name = makeInput(task, "name", "text", "Taaknaam");
     name.disabled = task.archived;
-    title.append(name, taskDetailButton(task), makeSubitems(task, task.archived));
+    const count = actionButton(String(task.subitems.length), () => toggle.click(), "subitem-count");
+    count.title = "Subitems";
+    title.append(toggle, name, count, actionButton("↗", () => openTask(task.id), "open-task-icon"));
     addCell(row, title);
 
-    const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
-    const status = makeSelect(task, "status", stepOptions(getProject()));
+    addCell(row, makePeople(task));
+    addCell(row, makeStatusRollup(task));
     const priority = makeSelect(task, "priority", priorityOptions);
-    [owner, status, priority].forEach(field => field.disabled = task.archived);
-
-    addCell(row, owner);
-    addCell(row, status);
+    priority.disabled = task.archived;
     addCell(row, priority);
     addCell(row, makeDeadline(task, task.archived));
-    addCell(row, makeActions(task));
-    return row;
+    addCell(row, actionButton("📎 " + task.attachments.length, () => openTask(task.id), "counter-button"));
+    addCell(row, actionButton("💬 " + task.comments.length, () => openTask(task.id), "counter-button"));
+    const actions = makeActions(task);
+    const archiveButton = actions.firstElementChild;
+    archiveButton.setAttribute("aria-label", task.archived ? "Herstellen" : "Archiveren");
+    archiveButton.title = task.archived ? "Herstellen" : "Archiveren";
+    archiveButton.textContent = task.archived ? "↶" : "▣";
+    addCell(row, actions);
+    rows.push(row);
+    if (expanded) rows.push(...renderSubRows(task));
+    return rows;
   });
 }
 
@@ -428,7 +560,7 @@ function renderKanban(tasks) {
     const group = tasks.filter(task => task.status === status);
     const heading = document.createElement("h3");
     heading.className = "kanban-heading status " + stepClass(status);
-    heading.textContent = label + " · " + group.length;
+    heading.append(actionButton(label, () => renameStep(status, label), "step-name"), element("span", "step-count", String(group.length)));
     column.appendChild(heading);
 
     group.forEach(task => column.appendChild(makeCard(task)));
@@ -472,7 +604,7 @@ function renderTasks() {
   document.getElementById("table-view").hidden = isKanban || isCalendar;
   document.getElementById("kanban-view").hidden = !isKanban;
   document.getElementById("calendar-view").hidden = !isCalendar;
-  document.getElementById("task-form").hidden = isArchive;
+  document.getElementById("task-form").hidden = isArchive || activeView === "table";
   document.getElementById("deadline-filter").hidden = isArchive;
   document.getElementById("add-group").hidden = isArchive;
   document.getElementById("add-step").hidden = isArchive;
@@ -498,10 +630,11 @@ function renderTasks() {
   }
 
   document.getElementById("empty-message").hidden =
-    isKanban || isCalendar || tasks.length !== 0;
+    isKanban || isCalendar || activeView === "table" || tasks.length !== 0;
 }
 
 function render() {
+  ensureAccessibleProject();
   const project = getProject();
   renderWorkspaces();
   renderProjects();
@@ -516,6 +649,7 @@ function render() {
   document.getElementById("project-board").hidden = !project;
   document.getElementById("project-tools").hidden = !project;
   if (project) {
+    renderPrivacy(project);
     renderGroupOptions();
     renderSummary();
     renderTasks();
@@ -524,45 +658,57 @@ function render() {
 }
 
 // 9. Nieuwe taken en projecten toevoegen.
-document.getElementById("task-form").addEventListener("submit", event => {
-  event.preventDefault();
-  const input = document.getElementById("task-name");
-  const name = input.value.trim();
-  if (!name || !getProject()) return;
-
-  getProject().tasks.push({
-    id: newId(),
-    name: name,
-    owner: "",
-    status: "todo",
-    priority: "normal",
-    date: "",
-    subitems: [],
-    archived: false,
-    group: document.getElementById("task-group").value || getProject().groups[0],
-    description: "",
-    comments: [],
-    attachments: []
+function addTaskToGroup(rawName, group) {
+  const project = getProject();
+  const name = rawName.trim();
+  if (!project || !name || !project.groups.includes(group)) return;
+  project.tasks.push({
+    id: newId(), name, owner: "", status: "todo", priority: "normal", date: "",
+    subitems: [], archived: false, group, description: "", comments: [], attachments: []
   });
-
-  saveProjects();
-  input.value = "";
+  if (!saveProjects()) {
+    project.tasks.pop();
+    return;
+  }
+  collapsedGroups.delete(project.id + "|" + group);
   document.getElementById("deadline-filter").value = "all";
   document.getElementById("search").value = "";
   render();
+}
+
+document.getElementById("task-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = document.getElementById("task-name");
+  const group = document.getElementById("task-group").value || getProject()?.groups[0];
+  addTaskToGroup(input.value, group);
+  input.value = "";
 });
 
 document.getElementById("new-project").addEventListener("click", () => {
-  const name = prompt("Hoe heet je nieuwe project?");
-  if (!name || !name.trim()) return;
+  document.getElementById("new-project-name").value = "";
+  document.getElementById("new-project-visibility").value = "shared";
+  document.getElementById("new-project-owner").textContent = "Eigenaar: " + currentUser + " · " + getWorkspace().name;
+  document.getElementById("new-project-dialog").showModal();
+});
 
-  const project = { id: newId(), name: name.trim(), workspaceId: activeWorkspaceId, groups: ["Algemeen"], steps: [], tasks: [] };
+document.getElementById("close-new-project").addEventListener("click", () => {
+  document.getElementById("new-project-dialog").close();
+});
+
+document.getElementById("new-project-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const name = document.getElementById("new-project-name").value.trim();
+  if (!name) return;
+  const visibility = document.getElementById("new-project-visibility").value === "private" ? "private" : "shared";
+  const project = {
+    id: newId(), name, workspaceId: activeWorkspaceId, groups: ["Algemeen"], steps: [],
+    stepLabels: {}, columnLabels: {}, tasks: [], owner: currentUser, visibility
+  };
   projects.push(project);
+  if (!saveProjects()) { projects.pop(); return; }
   activeProjectId = project.id;
-  activeView = "table";
-  document.getElementById("deadline-filter").value = "all";
-  document.getElementById("search").value = "";
-  saveProjects();
+  document.getElementById("new-project-dialog").close();
+  resetWorkspaceFilters();
   render();
 });
 

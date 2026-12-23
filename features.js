@@ -31,6 +31,10 @@ function prepareProjects(data) {
       project.groups = ["Algemeen"];
     }
     if (!Array.isArray(project.steps)) project.steps = [];
+    if (!demoUsers.includes(project.owner)) project.owner = demoUsers[0];
+    if (project.visibility !== "private") project.visibility = "shared";
+    if (!project.stepLabels || typeof project.stepLabels !== "object") project.stepLabels = {};
+    if (!project.columnLabels || typeof project.columnLabels !== "object") project.columnLabels = {};
     project.tasks.forEach(task => {
       if (!project.groups.includes(task.group)) task.group = project.groups[0];
       if (typeof task.description !== "string") task.description = "";
@@ -92,41 +96,116 @@ function renameGroup(group) {
   render();
 }
 
+const tableColumns = [
+  ["task", "Taak"], ["people", "Verantwoordelijke"], ["status", "Status"],
+  ["priority", "Prioriteit"], ["deadline", "Deadline"], ["files", "Bestanden"],
+  ["comments", "Opmerkingen"], ["actions", ""]
+];
+const groupColors = ["#187650", "#365f9a", "#b9812d", "#8667a8", "#48888c"];
+
+function renameColumn(key, defaultName) {
+  const project = getProject();
+  const next = prompt("Nieuwe kolomtitel:", project.columnLabels[key] || defaultName)?.trim();
+  if (!next) return;
+  project.columnLabels[key] = next.slice(0, 40);
+  saveProjects();
+  renderTasks();
+}
+
+function createGroupTaskRow(group, color) {
+  const row = element("tr", "inline-add-row");
+  row.style.setProperty("--group-color", color);
+  const cell = element("td");
+  cell.colSpan = tableColumns.length;
+  const form = element("form", "inline-task-form");
+  const input = element("input");
+  input.placeholder = "+ Voeg taak toe aan " + group;
+  input.setAttribute("aria-label", "Nieuwe taak in " + group);
+  input.required = true;
+  const submit = element("button", "inline-submit", "Toevoegen");
+  submit.type = "submit";
+  form.append(input, submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    addTaskToGroup(input.value, group);
+  });
+  cell.appendChild(form);
+  row.appendChild(cell);
+  return row;
+}
+
 function renderGroupedTable(tasks, addRow) {
   const list = document.getElementById("task-list");
   list.replaceChildren();
   const project = getProject();
 
-  project.groups.forEach(group => {
+  project.groups.forEach((group, index) => {
     const members = tasks.filter(task => task.group === group);
     if (!members.length && activeView === "archive") return;
     if (!members.length && document.getElementById("search").value.trim()) return;
 
+    const color = groupColors[index % groupColors.length];
     const key = project.id + "|" + group;
     const collapsed = collapsedGroups.has(key);
-    const row = element("tr", "group-heading");
+    const headingRow = element("tr", "group-heading");
+    headingRow.style.setProperty("--group-color", color);
     const cell = element("td");
-    cell.colSpan = 6;
+    cell.colSpan = tableColumns.length;
     const header = element("div", "group-title");
-    const toggle = actionButton(
-      (collapsed ? "▸ " : "▾ ") + group + " (" + members.length + ")",
-      () => {
-        if (collapsedGroups.has(key)) collapsedGroups.delete(key);
-        else collapsedGroups.add(key);
-        renderTasks();
-      },
-      "group-toggle"
-    );
+    const toggle = actionButton(collapsed ? "▸" : "▾", () => {
+      if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+      else collapsedGroups.add(key);
+      renderTasks();
+    }, "group-toggle");
     toggle.setAttribute("aria-expanded", String(!collapsed));
-    header.appendChild(toggle);
-    if (activeView !== "archive") {
-      header.appendChild(actionButton("Naam wijzigen", () => renameGroup(group), "small-button group-edit"));
-    }
+    const label = activeView === "archive" ? element("span", "group-name", group)
+      : actionButton(group, () => renameGroup(group), "group-name");
+    label.title = "Klik om de groep te hernoemen";
+    const subCount = members.reduce((sum, task) => sum + task.subitems.length, 0);
+    header.append(toggle, label, element("span", "group-count",
+      members.length + " taken · " + subCount + " subitems"));
     cell.appendChild(header);
+    headingRow.appendChild(cell);
+    list.appendChild(headingRow);
+
+    if (collapsed) return;
+    const columns = element("tr", "group-columns");
+    columns.style.setProperty("--group-color", color);
+    tableColumns.forEach(([key, title]) => {
+      const col = element("th");
+      col.scope = "col";
+      const text = project.columnLabels[key] || title;
+      if (text && activeView !== "archive") {
+        const button = actionButton(text, () => renameColumn(key, title), "column-name");
+        button.title = "Klik om kolomtitel te wijzigen";
+        col.appendChild(button);
+      } else col.textContent = text;
+      columns.appendChild(col);
+    });
+    list.appendChild(columns);
+    members.forEach(task => {
+      const rows = addRow(task);
+      (Array.isArray(rows) ? rows : [rows]).forEach(row => {
+        row.style.setProperty("--group-color", color);
+        list.appendChild(row);
+      });
+    });
+    if (activeView !== "archive") list.appendChild(createGroupTaskRow(group, color));
+
+    const gap = element("tr", "group-gap");
+    const gapCell = element("td");
+    gapCell.colSpan = tableColumns.length;
+    gap.appendChild(gapCell);
+    list.appendChild(gap);
+  });
+  if (activeView !== "archive") {
+    const row = element("tr", "new-group-row");
+    const cell = element("td");
+    cell.colSpan = tableColumns.length;
+    cell.appendChild(actionButton("+ Nieuwe groep", addGroup, "new-group-inline"));
     row.appendChild(cell);
     list.appendChild(row);
-    if (!collapsed) members.forEach(task => list.appendChild(addRow(task)));
-  });
+  }
 }
 
 function taskDetailButton(task) {
@@ -170,7 +249,7 @@ function loadWorkspaceState(state) {
   });
   activeWorkspaceId = workspaces.some(w => w.id === result.activeWorkspaceId) ?
     result.activeWorkspaceId : workspaces[0].id;
-  const members = projects.filter(project => project.workspaceId === activeWorkspaceId);
+  const members = projects.filter(project => project.workspaceId === activeWorkspaceId && canSeeProject(project));
   activeProjectId = members.some(project => project.id === result.activeProjectId) ?
     result.activeProjectId : members[0]?.id || null;
   if (changed) saveProjects();
@@ -186,6 +265,34 @@ function saveWorkspaceState() {
   } catch {
     console.warn("Werkruimte-instellingen konden niet worden opgeslagen.");
   }
+}
+
+function canSeeProject(project) {
+  return project.visibility !== "private" || project.owner === currentUser;
+}
+
+function ensureAccessibleProject() {
+  const visible = projects.filter(project => project.workspaceId === activeWorkspaceId && canSeeProject(project));
+  if (!visible.some(project => project.id === activeProjectId)) activeProjectId = visible[0]?.id || null;
+}
+
+function renderPrivacy(project) {
+  const select = document.getElementById("project-visibility");
+  const label = document.getElementById("visibility-label");
+  if (!project) return;
+  select.value = project.visibility;
+  select.disabled = project.owner !== currentUser;
+  label.textContent = project.visibility === "private" ? "🔒 Alleen " + project.owner : "● Gedeeld";
+  label.className = "visibility-label " + project.visibility;
+}
+
+function setVisibility(value) {
+  const project = getProject();
+  if (!project || project.owner !== currentUser || !["shared", "private"].includes(value)) return;
+  const previous = project.visibility;
+  project.visibility = value;
+  if (!saveProjects()) project.visibility = previous;
+  render();
 }
 
 function getWorkspace() {
@@ -205,7 +312,7 @@ function resetWorkspaceFilters() {
 function switchWorkspace(id) {
   if (!workspaces.some(workspace => workspace.id === id)) return;
   activeWorkspaceId = id;
-  activeProjectId = projects.find(project => project.workspaceId === id)?.id || null;
+  activeProjectId = projects.find(project => project.workspaceId === id && canSeeProject(project))?.id || null;
   resetWorkspaceFilters();
   render();
 }
@@ -301,7 +408,21 @@ function initWorkspaces() {
 // Projectspecifieke processtappen, naast de vier standaardstatussen.
 function stepOptions(project) {
   const custom = project.steps.map(step => [step.id, step.label]);
-  return [statusOptions[0], statusOptions[1], ...custom, statusOptions[2], statusOptions[3]];
+  const options = [statusOptions[0], statusOptions[1], ...custom, statusOptions[2], statusOptions[3]];
+  return options.map(([id, label]) => [id, typeof project.stepLabels[id] === "string" ? project.stepLabels[id] : label]);
+}
+
+function renameStep(id, label) {
+  const project = getProject();
+  const next = prompt("Nieuwe naam voor deze processtap:", label)?.trim();
+  if (!next) return;
+  if (stepOptions(project).some(([other, name]) => other !== id && name.toLowerCase() === next.toLowerCase())) {
+    alert("Deze stap bestaat al.");
+    return;
+  }
+  project.stepLabels[id] = next.slice(0, 60);
+  saveProjects();
+  render();
 }
 
 function addStep() {
@@ -384,6 +505,7 @@ function dateTime(iso) {
 
 function findTask(id) {
   for (const project of projects) {
+    if (!canSeeProject(project)) continue;
     const task = project.tasks.find(item => item.id === id);
     if (task) return { project, task };
   }
@@ -505,7 +627,7 @@ function renderDetail() {
     const option = element("option", "", "Iemand taggen...");
     option.value = "";
     mentionSelect.appendChild(option);
-    demoUsers.filter(user => user !== currentUser).forEach(user => {
+    demoUsers.filter(user => user !== currentUser && project.visibility !== "private").forEach(user => {
       const next = element("option", "", "@" + user);
       next.value = user;
       mentionSelect.appendChild(next);
@@ -520,7 +642,7 @@ function renderDetail() {
 
     const submit = element("button", "primary", "Opmerking plaatsen");
     submit.type = "submit";
-    form.append(element("p", "muted", "Plaatsen als " + currentUser), message, mentionSelect, submit);
+    form.append(element("p", "muted", "Plaatsen als " + currentUser + (project.visibility === "private" ? " · Privébord (demo)" : "")), message, mentionSelect, submit);
     form.addEventListener("submit", event => {
       event.preventDefault();
       const text = message.value.trim();
@@ -674,7 +796,7 @@ function makeSubComments(task, item, locked) {
 // Meldingen afleiden uit opmerkingen, voor de actieve demo-gebruiker.
 function getNotifications() {
   const list = [];
-  projects.forEach(project => project.tasks.forEach(task => {
+  projects.filter(canSeeProject).forEach(project => project.tasks.forEach(task => {
     const collect = (comments, subitem = null) => comments.forEach(comment => {
       if (comment.author !== currentUser && comment.mentions.includes(currentUser)) {
         list.push({ project, task, subitem, comment, key: currentUser + "|" + comment.id });
@@ -727,6 +849,7 @@ function renderNotifications() {
 
 // Back-ups bevatten alle projectgegevens, inclusief bijlagen.
 function exportBackup() {
+  if (!confirm("Deze back-up bevat ALLE lokale borden, ook privéborden. Bewaar het bestand zorgvuldig. Doorgaan?")) return;
   const backup = { version: 1, projects, workspaceState: workspaceState(), settings: { currentUser, readNotifications } };
   downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
     "vecta-flows-backup-" + dateKey(new Date()) + ".json");
@@ -790,12 +913,12 @@ async function importBackup(file) {
 
 // Nieuwe knoppen eenmalig verbinden.
 function initFeatures() {
-  initWorkspaces();
   try {
     const settings = JSON.parse(localStorage.getItem(settingsKey));
     if (demoUsers.includes(settings?.currentUser)) currentUser = settings.currentUser;
     if (Array.isArray(settings?.readNotifications)) readNotifications = settings.readNotifications;
   } catch { /* Gebruik de standaardinstellingen. */ }
+  initWorkspaces();
 
   const user = document.getElementById("demo-user");
   demoUsers.forEach(name => {
@@ -807,9 +930,15 @@ function initFeatures() {
   user.addEventListener("change", () => {
     currentUser = user.value;
     saveSettings();
-    renderNotifications();
+    const detail = document.getElementById("task-dialog");
+    if (detail.open) detail.close();
+    detailTaskId = null;
+    ensureAccessibleProject();
+    resetWorkspaceFilters();
+    render();
   });
 
+  document.getElementById("project-visibility").addEventListener("change", event => setVisibility(event.target.value));
   document.getElementById("add-group").addEventListener("click", addGroup);
   document.getElementById("add-step").addEventListener("click", addStep);
   document.getElementById("close-task").addEventListener("click", () => {

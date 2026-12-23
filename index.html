@@ -32,7 +32,7 @@
       <button id="backup-export" class="new-project" type="button">↓ Back-up exporteren</button>
       <button id="backup-import" class="new-project" type="button">↑ Back-up importeren</button>
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
-      <p>Lokale proefversie</p>
+      <p>Lokale proefversie · privé is alleen een demo-weergave</p>
     </div>
   </aside>
 
@@ -45,6 +45,11 @@
         <div class="project-tools" id="project-tools">
           <button type="button" class="small-button" id="rename-project">✎ Projectnaam</button>
           <select id="move-project" aria-label="Project verplaatsen naar werkruimte"></select>
+          <select id="project-visibility" aria-label="Zichtbaarheid bord">
+            <option value="shared">Gedeeld bord</option>
+            <option value="private">Privébord</option>
+          </select>
+          <span id="visibility-label" class="visibility-label"></span>
         </div>
       </div>
       <div class="header-tools">
@@ -52,7 +57,7 @@
           <select id="demo-user"></select>
         </label>
         <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen">🔔 <span id="notification-count">0</span></button>
-        <span class="badge">VERSIE 1.2</span>
+        <span class="badge">VERSIE 1.3</span>
       </div>
     </header>
 
@@ -119,16 +124,11 @@
 
       <div class="table-wrap" id="table-view">
         <table>
-          <thead>
-            <tr>
-              <th>Taak</th>
-              <th>Verantwoordelijke</th>
-              <th>Status</th>
-              <th>Prioriteit</th>
-              <th>Deadline</th>
-              <th></th>
-            </tr>
-          </thead>
+          <colgroup>
+            <col class="col-task"><col class="col-people"><col class="col-status">
+            <col class="col-priority"><col class="col-deadline"><col class="col-files">
+            <col class="col-comments"><col class="col-actions">
+          </colgroup>
           <tbody id="task-list"></tbody>
         </table>
       </div>
@@ -145,6 +145,21 @@
       <p class="empty" id="empty-message" hidden>Geen taken gevonden.</p>
     </section>
   </main>
+  <dialog id="new-project-dialog" class="notification-dialog" aria-label="Nieuw bord">
+    <div class="drawer-header">
+      <div><p class="eyebrow">WERKRUIMTE</p><h2>Nieuw projectbord</h2></div>
+      <button id="close-new-project" class="delete" type="button" aria-label="Sluiten">×</button>
+    </div>
+    <form id="new-project-form" class="new-project-form">
+      <label>Projectnaam<input id="new-project-name" required maxlength="100" placeholder="Bijv. Productontwikkeling"></label>
+      <label>Zichtbaarheid<select id="new-project-visibility">
+        <option value="shared">Gedeeld met alle demo-gebruikers</option>
+        <option value="private">Privé voor de huidige demo-gebruiker</option>
+      </select></label>
+      <p class="muted" id="new-project-owner"></p>
+      <button type="submit" class="primary">Bord aanmaken</button>
+    </form>
+  </dialog>
   <dialog id="task-dialog" class="drawer" aria-label="Taakdetails">
     <div class="drawer-header">
       <div><p class="eyebrow">TAAKDETAILS</p><h2 id="detail-title"></h2></div>
