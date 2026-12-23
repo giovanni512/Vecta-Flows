@@ -1,0 +1,582 @@
+// 1. De voorbeeldgegevens van onze projecten.
+const exampleProjects = [
+  {
+    id: "p1",
+    name: "Productontwikkeling",
+    tasks: [
+      { id: "t1", name: "Concept uitwerken", owner: "Giovanni", status: "done", priority: "normal", date: "2027-01-05" },
+      { id: "t2", name: "Prototype voorbereiden", owner: "IT", status: "working", priority: "high", date: "2027-01-12" },
+      { id: "t3", name: "Kwaliteit testen", owner: "Team", status: "todo", priority: "normal", date: "2027-01-15" }
+    ]
+  },
+  {
+    id: "p2",
+    name: "Website",
+    tasks: [
+      { id: "t4", name: "Productpagina verbeteren", owner: "Marketing", status: "working", priority: "high", date: "2027-01-08" },
+      { id: "t5", name: "Nieuwe foto's selecteren", owner: "", status: "todo", priority: "low", date: "" }
+    ]
+  },
+  {
+    id: "p3",
+    name: "Interne projecten",
+    tasks: []
+  }
+];
+
+const storageKey = "vecta-projects-v1";
+const statusOptions = [
+  ["todo", "Te doen"],
+  ["working", "In uitvoering"],
+  ["done", "Afgerond"],
+  ["blocked", "Geblokkeerd"]
+];
+const priorityOptions = [
+  ["low", "Laag"],
+  ["normal", "Normaal"],
+  ["high", "Hoog"],
+  ["urgent", "Urgent"]
+];
+
+// 2. Gegevens bewaren in de browser.
+function loadProjects() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (Array.isArray(saved) && saved.length > 0) return saved;
+  } catch (error) {
+    console.warn("Opgeslagen projecten konden niet worden gelezen.", error);
+  }
+  return exampleProjects;
+}
+
+let projects = prepareProjects(loadProjects());
+let activeProjectId = projects[0].id;
+let activeView = "table";
+const expandedTasks = new Set();
+
+// Oudere opgeslagen taken blijven werken met de nieuwe functies.
+projects.forEach(project => {
+  project.tasks.forEach(task => {
+    if (!Array.isArray(task.subitems)) task.subitems = [];
+    if (typeof task.archived !== "boolean") task.archived = false;
+  });
+});
+
+function saveProjects() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(projects));
+    return true;
+  } catch (error) {
+    alert("Opslaan is niet gelukt. Maak een back-up en controleer de vrije browseropslag.");
+    return false;
+  }
+}
+
+function getProject() {
+  return projects.find(project => project.id === activeProjectId);
+}
+
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2);
+}
+
+// 3. De projectnavigatie tonen.
+function renderProjects() {
+  const list = document.getElementById("project-list");
+  list.replaceChildren();
+
+  projects.forEach(project => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "project-button";
+
+    if (project.id === activeProjectId) {
+      button.classList.add("active");
+      button.setAttribute("aria-current", "page");
+    }
+
+    button.textContent = "▦ " + project.name;
+    button.addEventListener("click", () => {
+      activeProjectId = project.id;
+      document.getElementById("deadline-filter").value = "all";
+      document.getElementById("search").value = "";
+      render();
+    });
+    list.appendChild(button);
+  });
+}
+
+// 4. De voortgang uitrekenen.
+function renderSummary() {
+  const tasks = getProject().tasks.filter(task => !task.archived);
+  const total = tasks.length;
+  const done = tasks.filter(task => task.status === "done").length;
+  const working = tasks.filter(task => task.status === "working").length;
+  const percent = total ? Math.round(done / total * 100) : 0;
+
+  document.getElementById("total-count").textContent = total;
+  document.getElementById("working-count").textContent = working;
+  document.getElementById("done-count").textContent = done;
+  document.getElementById("progress-value").textContent = percent + "%";
+  document.getElementById("progress-bar").style.width = percent + "%";
+}
+
+// 5. Velden maken die je direct kunt aanpassen.
+function makeInput(task, field, type, label) {
+  const input = document.createElement("input");
+  input.type = type;
+  input.value = task[field];
+  input.setAttribute("aria-label", label);
+  if (field === "name") input.className = "task-title";
+  if (field === "owner") input.placeholder = "Niet toegewezen";
+
+  input.addEventListener("change", () => {
+    if (field === "name" && !input.value.trim()) {
+      input.value = task[field];
+      return;
+    }
+    task[field] = input.value.trim();
+    saveProjects();
+  });
+  return input;
+}
+
+function makeSelect(task, field, options) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", field === "status" ? "Status" : "Prioriteit");
+
+  options.forEach(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  });
+
+  select.value = task[field];
+  select.className = field + " " + task[field];
+
+  select.addEventListener("change", () => {
+    task[field] = select.value;
+    select.className = field + " " + select.value;
+    saveProjects();
+    render();
+  });
+  return select;
+}
+
+function addCell(row, element) {
+  const cell = document.createElement("td");
+  cell.appendChild(element);
+  row.appendChild(cell);
+}
+
+// 6. Deadlines, subitems en archiveren.
+function deadlineInfo(task) {
+  if (!task.date) return { type: "none", label: "Geen deadline", days: null };
+
+  const [year, month, day] = task.date.split("-").map(Number);
+  const target = new Date(year, month - 1, day);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((target - today) / 86400000);
+
+  if (task.status === "done") return { type: "done", label: "Afgerond", days };
+  if (days < 0) return { type: "overdue", label: Math.abs(days) + " d. te laat", days };
+  if (days === 0) return { type: "today", label: "Vervalt vandaag", days };
+  if (days === 1) return { type: "soon", label: "Vervalt morgen", days };
+  if (days <= 7) return { type: "soon", label: "Over " + days + " dagen", days };
+  return { type: "later", label: "Over " + days + " dagen", days };
+}
+
+function makeDeadline(task, locked = false) {
+  const wrapper = document.createElement("div");
+  const input = makeInput(task, "date", "date", "Deadline");
+  input.disabled = locked;
+  const badge = document.createElement("small");
+
+  function updateBadge() {
+    const info = deadlineInfo(task);
+    badge.className = "deadline-label " + info.type;
+    badge.textContent = info.label;
+  }
+
+  updateBadge();
+  input.addEventListener("change", updateBadge);
+  wrapper.append(input, badge);
+  return wrapper;
+}
+
+function makeSubitems(task, locked = false) {
+  const details = document.createElement("details");
+  details.className = "task-details";
+  details.open = expandedTasks.has(task.id);
+  details.addEventListener("toggle", () => {
+    if (details.open) expandedTasks.add(task.id);
+    else expandedTasks.delete(task.id);
+  });
+
+  const summary = document.createElement("summary");
+  function updateCount() {
+    const done = task.subitems.filter(item => item.done).length;
+    summary.textContent = "Subitems " + done + "/" + task.subitems.length;
+  }
+  updateCount();
+  details.appendChild(summary);
+
+  const list = document.createElement("div");
+  list.className = "subitems-list";
+
+  task.subitems.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "subitem";
+    if (item.done) row.classList.add("checked");
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = item.done;
+    checkbox.disabled = locked;
+    checkbox.setAttribute("aria-label", "Subitem afvinken");
+
+    const name = document.createElement("input");
+    name.type = "text";
+    name.value = item.name;
+    name.disabled = locked;
+    name.setAttribute("aria-label", "Naam subitem");
+
+    checkbox.addEventListener("change", () => {
+      item.done = checkbox.checked;
+      row.classList.toggle("checked", item.done);
+      updateCount();
+      saveProjects();
+      if (document.getElementById("task-dialog").open) renderTasks();
+    });
+
+    name.addEventListener("change", () => {
+      if (!name.value.trim()) {
+        name.value = item.name;
+        return;
+      }
+      item.name = name.value.trim();
+      saveProjects();
+    });
+
+    row.append(checkbox, name);
+
+    if (!locked) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "delete";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", "Verwijder subitem");
+      remove.addEventListener("click", () => {
+        if (!confirm("Dit subitem verwijderen?")) return;
+        task.subitems = task.subitems.filter(sub => sub.id !== item.id);
+        saveProjects();
+        renderTasks();
+        if (document.getElementById("task-dialog").open && detailTaskId === task.id) renderDetail();
+      });
+      row.appendChild(remove);
+    }
+
+    list.appendChild(row);
+  });
+
+  details.appendChild(list);
+
+  if (!locked) {
+    const form = document.createElement("form");
+    form.className = "subitem-form";
+    const field = document.createElement("input");
+    field.placeholder = "Nieuw subitem...";
+    field.required = true;
+    field.setAttribute("aria-label", "Nieuw subitem");
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.className = "small-button";
+    button.textContent = "+";
+    button.setAttribute("aria-label", "Subitem toevoegen");
+    form.append(field, button);
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const name = field.value.trim();
+      if (!name) return;
+      task.subitems.push({ id: newId(), name, done: false });
+      expandedTasks.add(task.id);
+      saveProjects();
+      renderTasks();
+      if (document.getElementById("task-dialog").open && detailTaskId === task.id) renderDetail();
+    });
+    details.appendChild(form);
+  }
+  return details;
+}
+
+function makeActions(task) {
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const archive = document.createElement("button");
+  archive.type = "button";
+  archive.className = "small-button";
+  archive.textContent = task.archived ? "Herstellen" : "Archiveren";
+  archive.addEventListener("click", () => {
+    task.archived = !task.archived;
+    saveProjects();
+    render();
+  });
+  actions.appendChild(archive);
+
+  if (task.archived) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "delete";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Definitief verwijderen");
+    remove.addEventListener("click", () => {
+      if (!confirm("Taak definitief verwijderen, inclusief subitems?")) return;
+      const project = getProject();
+      project.tasks = project.tasks.filter(item => item.id !== task.id);
+      expandedTasks.delete(task.id);
+      saveProjects();
+      render();
+    });
+    actions.appendChild(remove);
+  }
+
+  return actions;
+}
+
+// 7. Taken filteren en weergeven.
+function visibleTasks() {
+  const search = document.getElementById("search").value.toLowerCase().trim();
+  const filter = document.getElementById("deadline-filter").value;
+
+  return getProject().tasks.filter(task => {
+    const inArchive = activeView === "archive";
+    if (task.archived !== inArchive) return false;
+
+    const combined = [task.name, task.owner, ...task.subitems.map(item => item.name)]
+      .join(" ").toLowerCase();
+    if (!combined.includes(search)) return false;
+    if (inArchive || filter === "all") return true;
+
+    const info = deadlineInfo(task);
+    if (filter === "soon") {
+      return info.type === "today" || info.type === "soon";
+    }
+    return info.type === filter;
+  });
+}
+
+function renderTable(tasks) {
+  renderGroupedTable(tasks, task => {
+    const row = document.createElement("tr");
+
+    const title = document.createElement("div");
+    const name = makeInput(task, "name", "text", "Taaknaam");
+    name.disabled = task.archived;
+    title.append(name, taskDetailButton(task), makeSubitems(task, task.archived));
+    addCell(row, title);
+
+    const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
+    const status = makeSelect(task, "status", statusOptions);
+    const priority = makeSelect(task, "priority", priorityOptions);
+    [owner, status, priority].forEach(field => field.disabled = task.archived);
+
+    addCell(row, owner);
+    addCell(row, status);
+    addCell(row, priority);
+    addCell(row, makeDeadline(task, task.archived));
+    addCell(row, makeActions(task));
+    return row;
+  });
+}
+
+// 8. Kanban: dezelfde taken, maar gegroepeerd per status.
+function makeCard(task) {
+  const card = document.createElement("article");
+  card.className = "kanban-card";
+  card.draggable = true;
+
+  card.addEventListener("dragstart", event => {
+    event.dataTransfer.setData("text/plain", task.id);
+    event.dataTransfer.effectAllowed = "move";
+  });
+
+  const name = makeInput(task, "name", "text", "Taaknaam");
+  const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
+
+  const ownerLabel = document.createElement("span");
+  ownerLabel.className = "card-field";
+  ownerLabel.textContent = "Verantwoordelijke";
+
+  const deadlineLabel = document.createElement("span");
+  deadlineLabel.className = "card-field";
+  deadlineLabel.textContent = "Deadline";
+
+  const controls = document.createElement("div");
+  controls.className = "card-controls";
+  controls.append(
+    makeSelect(task, "status", statusOptions),
+    makeSelect(task, "priority", priorityOptions)
+  );
+
+  card.append(name, ownerLabel, owner, deadlineLabel, makeDeadline(task),
+    controls, taskDetailButton(task), element("p", "muted", task.group), makeSubitems(task), makeActions(task));
+  return card;
+}
+
+function renderKanban(tasks) {
+  const board = document.getElementById("kanban-view");
+  board.replaceChildren();
+
+  statusOptions.forEach(([status, label]) => {
+    const column = document.createElement("section");
+    column.className = "kanban-column";
+
+    const group = tasks.filter(task => task.status === status);
+    const heading = document.createElement("h3");
+    heading.className = "kanban-heading status " + status;
+    heading.textContent = label + " · " + group.length;
+    column.appendChild(heading);
+
+    group.forEach(task => column.appendChild(makeCard(task)));
+
+    if (!group.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-column";
+      empty.textContent = "Sleep een taak hierheen";
+      column.appendChild(empty);
+    }
+
+    column.addEventListener("dragover", event => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      column.classList.add("drag-over");
+    });
+    column.addEventListener("dragleave", event => {
+      if (!column.contains(event.relatedTarget)) column.classList.remove("drag-over");
+    });
+    column.addEventListener("drop", event => {
+      event.preventDefault();
+      column.classList.remove("drag-over");
+      const id = event.dataTransfer.getData("text/plain");
+      const task = getProject().tasks.find(item => item.id === id && !item.archived);
+      if (!task) return;
+      task.status = status;
+      saveProjects();
+      render();
+    });
+    board.appendChild(column);
+  });
+}
+
+function renderTasks() {
+  const tasks = visibleTasks();
+  const isKanban = activeView === "kanban";
+  const isArchive = activeView === "archive";
+  const isCalendar = activeView === "calendar";
+
+  document.getElementById("table-view").hidden = isKanban || isCalendar;
+  document.getElementById("kanban-view").hidden = !isKanban;
+  document.getElementById("calendar-view").hidden = !isCalendar;
+  document.getElementById("task-form").hidden = isArchive;
+  document.getElementById("deadline-filter").hidden = isArchive;
+  document.getElementById("add-group").hidden = isArchive;
+  document.getElementById("archive-count").textContent =
+    getProject().tasks.filter(task => task.archived).length;
+
+  document.querySelectorAll(".view-tab").forEach(button => {
+    const active = button.dataset.view === activeView;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active);
+  });
+
+  // Elke weergave gebruikt dezelfde opgeslagen taken.
+  document.getElementById("task-list").replaceChildren();
+  document.getElementById("kanban-view").replaceChildren();
+
+  if (isKanban) {
+    renderKanban(tasks);
+  } else if (isCalendar) {
+    renderCalendar(tasks);
+  } else {
+    renderTable(tasks);
+  }
+
+  document.getElementById("empty-message").hidden =
+    isKanban || isCalendar || tasks.length !== 0;
+}
+
+function render() {
+  document.getElementById("project-title").textContent = getProject().name;
+  renderProjects();
+  renderGroupOptions();
+  renderSummary();
+  renderTasks();
+  renderNotifications();
+}
+
+// 9. Nieuwe taken en projecten toevoegen.
+document.getElementById("task-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = document.getElementById("task-name");
+  const name = input.value.trim();
+  if (!name) return;
+
+  getProject().tasks.push({
+    id: newId(),
+    name: name,
+    owner: "",
+    status: "todo",
+    priority: "normal",
+    date: "",
+    subitems: [],
+    archived: false,
+    group: document.getElementById("task-group").value || getProject().groups[0],
+    description: "",
+    comments: [],
+    attachments: []
+  });
+
+  saveProjects();
+  input.value = "";
+  document.getElementById("deadline-filter").value = "all";
+  document.getElementById("search").value = "";
+  render();
+});
+
+document.getElementById("new-project").addEventListener("click", () => {
+  const name = prompt("Hoe heet je nieuwe project?");
+  if (!name || !name.trim()) return;
+
+  const project = { id: newId(), name: name.trim(), groups: ["Algemeen"], tasks: [] };
+  projects.push(project);
+  activeProjectId = project.id;
+  activeView = "table";
+  document.getElementById("deadline-filter").value = "all";
+  document.getElementById("search").value = "";
+  saveProjects();
+  render();
+});
+
+document.getElementById("search").addEventListener("input", renderTasks);
+document.getElementById("deadline-filter").addEventListener("change", renderTasks);
+
+document.querySelectorAll(".view-tab").forEach(button => {
+  button.addEventListener("click", () => {
+    activeView = button.dataset.view;
+    renderTasks();
+  });
+});
+
+// Hernoem het oorspronkelijke voorbeeldproject zonder taken te wissen.
+const originalProject = projects.find(project => project.id === "p1");
+if (originalProject && originalProject.name === "Managementdashboard") {
+  originalProject.name = "Productontwikkeling";
+  saveProjects();
+}
+
+// Start het dashboard.
+initFeatures();
+render();

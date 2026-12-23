@@ -1,0 +1,579 @@
+// Flowday - groepen, kalender, taakdetails en demo-meldingen.
+const demoUsers = ["Giovanni", "Eelko", "Rico", "Jan-Peter"];
+const settingsKey = "flowday-settings-v1";
+const collapsedGroups = new Set();
+const maxFileSize = 512 * 1024;
+const maxAttachments = 1500 * 1024;
+let currentUser = demoUsers[0];
+let readNotifications = [];
+let detailTaskId = null;
+let calendarMonth = new Date();
+calendarMonth.setDate(1);
+
+function element(tag, className = "", text = "") {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function actionButton(text, handler, className = "small-button") {
+  const button = element("button", className, text);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+// Bestaande taken aanvullen zonder ze te wissen.
+function prepareProjects(data) {
+  data.forEach(project => {
+    if (!Array.isArray(project.groups) || !project.groups.length) {
+      project.groups = ["Algemeen"];
+    }
+    project.tasks.forEach(task => {
+      if (!project.groups.includes(task.group)) task.group = project.groups[0];
+      if (typeof task.description !== "string") task.description = "";
+      if (!Array.isArray(task.comments)) task.comments = [];
+      if (!Array.isArray(task.attachments)) task.attachments = [];
+      if (!Array.isArray(task.subitems)) task.subitems = [];
+      if (typeof task.archived !== "boolean") task.archived = false;
+    });
+  });
+  return data;
+}
+
+function selectGroups(select, project, selected) {
+  select.replaceChildren();
+  project.groups.forEach(group => {
+    const option = element("option", "", group);
+    option.value = group;
+    select.appendChild(option);
+  });
+  select.value = project.groups.includes(selected) ? selected : project.groups[0];
+}
+
+function renderGroupOptions() {
+  const select = document.getElementById("task-group");
+  selectGroups(select, getProject(), select.value);
+}
+
+function addGroup() {
+  const value = prompt("Naam van de nieuwe groep:");
+  const name = value?.trim();
+  if (!name) return;
+  const project = getProject();
+  if (project.groups.some(group => group.toLowerCase() === name.toLowerCase())) {
+    alert("Deze groep bestaat al.");
+    return;
+  }
+  project.groups.push(name);
+  saveProjects();
+  render();
+  document.getElementById("task-group").value = name;
+}
+
+function renameGroup(group) {
+  const project = getProject();
+  const next = prompt("Nieuwe groepsnaam:", group)?.trim();
+  if (!next || next === group) return;
+  if (project.groups.some(name => name.toLowerCase() === next.toLowerCase())) {
+    alert("Deze groepsnaam bestaat al.");
+    return;
+  }
+  project.groups = project.groups.map(name => name === group ? next : name);
+  project.tasks.forEach(task => { if (task.group === group) task.group = next; });
+  saveProjects();
+  render();
+}
+
+function renderGroupedTable(tasks, addRow) {
+  const list = document.getElementById("task-list");
+  list.replaceChildren();
+  const project = getProject();
+
+  project.groups.forEach(group => {
+    const members = tasks.filter(task => task.group === group);
+    if (!members.length && activeView === "archive") return;
+    if (!members.length && document.getElementById("search").value.trim()) return;
+
+    const key = project.id + "|" + group;
+    const collapsed = collapsedGroups.has(key);
+    const row = element("tr", "group-heading");
+    const cell = element("td");
+    cell.colSpan = 6;
+    const header = element("div", "group-title");
+    const toggle = actionButton(
+      (collapsed ? "▸ " : "▾ ") + group + " (" + members.length + ")",
+      () => {
+        if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+        else collapsedGroups.add(key);
+        renderTasks();
+      },
+      "group-toggle"
+    );
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    header.appendChild(toggle);
+    if (activeView !== "archive") {
+      header.appendChild(actionButton("Naam wijzigen", () => renameGroup(group), "small-button group-edit"));
+    }
+    cell.appendChild(header);
+    row.appendChild(cell);
+    list.appendChild(row);
+    if (!collapsed) members.forEach(task => list.appendChild(addRow(task)));
+  });
+}
+
+function taskDetailButton(task) {
+  return actionButton("↗ Details", () => openTask(task.id), "detail-link");
+}
+
+// Kalender: deadlines uit hetzelfde takenbestand.
+function dateKey(date) {
+  return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") +
+    "-" + String(date.getDate()).padStart(2, "0");
+}
+
+function renderCalendar(tasks) {
+  document.getElementById("calendar-title").textContent =
+    calendarMonth.toLocaleDateString("nl-NL", { month: "long", year: "numeric" });
+
+  const grid = document.getElementById("calendar-grid");
+  grid.replaceChildren();
+  ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"].forEach(day => {
+    grid.appendChild(element("div", "calendar-weekday", day));
+  });
+
+  const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
+  first.setDate(1 - (first.getDay() + 6) % 7);
+  const today = dateKey(new Date());
+
+  for (let i = 0; i < 42; i++) {
+    const day = new Date(first);
+    day.setDate(first.getDate() + i);
+    const cell = element("div", "calendar-day");
+    if (day.getMonth() !== calendarMonth.getMonth()) cell.classList.add("outside");
+    if (dateKey(day) === today) cell.classList.add("current");
+    cell.appendChild(element("span", "calendar-number", String(day.getDate())));
+
+    tasks.filter(task => task.date === dateKey(day)).forEach(task => {
+      cell.appendChild(actionButton(task.name, () => openTask(task.id),
+        "calendar-task " + deadlineInfo(task).type));
+    });
+    grid.appendChild(cell);
+  }
+}
+
+// Opmerkingen en @vermeldingen.
+function getMentions(text) {
+  const found = text.match(/@[\p{L}\p{N}_-]+/gu) || [];
+  return demoUsers.filter(user =>
+    found.some(word => word.slice(1).toLowerCase() === user.toLowerCase()));
+}
+
+function appendMentions(container, text) {
+  const parts = text.split(/(@[\p{L}\p{N}_-]+)/gu);
+  parts.forEach(part => {
+    if (part.startsWith("@") && getMentions(part).length) {
+      container.appendChild(element("span", "mention", part));
+    } else {
+      container.appendChild(document.createTextNode(part));
+    }
+  });
+}
+
+function dateTime(iso) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "Onbekende datum" :
+    date.toLocaleString("nl-NL", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Amsterdam" });
+}
+
+function findTask(id) {
+  for (const project of projects) {
+    const task = project.tasks.find(item => item.id === id);
+    if (task) return { project, task };
+  }
+  return null;
+}
+
+function openTask(id) {
+  const result = findTask(id);
+  if (!result) return;
+  detailTaskId = id;
+  renderDetail();
+  const dialog = document.getElementById("task-dialog");
+  if (!dialog.open) dialog.showModal();
+}
+
+function detailSection(title) {
+  const section = element("section", "detail-section");
+  section.appendChild(element("h3", "", title));
+  return section;
+}
+
+function renderDetail() {
+  const result = findTask(detailTaskId);
+  if (!result) return;
+  const { project, task } = result;
+
+  document.getElementById("detail-title").textContent = task.name;
+  const content = document.getElementById("detail-content");
+  content.replaceChildren();
+
+  const info = detailSection("Taakinformatie");
+  info.appendChild(element("p", "muted", project.name + " · " + (task.archived ? "Archief" : "Actief")));
+
+  const label = element("label", "", "Groep");
+  const groups = element("select");
+  selectGroups(groups, project, task.group);
+  groups.disabled = task.archived;
+  groups.addEventListener("change", () => {
+    task.group = groups.value;
+    saveProjects();
+    render();
+  });
+  label.appendChild(groups);
+  info.appendChild(label);
+
+  const notesLabel = element("label", "", "Omschrijving");
+  const description = element("textarea");
+  description.placeholder = "Beschrijf de taak...";
+  description.value = task.description;
+  description.disabled = task.archived;
+  description.addEventListener("change", () => {
+    task.description = description.value;
+    saveProjects();
+  });
+  notesLabel.appendChild(description);
+  info.appendChild(notesLabel);
+  info.appendChild(makeSubitems(task, task.archived));
+  content.appendChild(info);
+
+  const files = detailSection("Bestanden (" + task.attachments.length + ")");
+  files.appendChild(element("p", "muted", "Lokaal opgeslagen · maximaal 512 KB per bestand."));
+
+  task.attachments.forEach(file => {
+    const box = element("div", "file-card");
+    box.appendChild(element("div", "file-name", file.name));
+    box.appendChild(element("p", "file-meta",
+      Math.ceil(file.size / 1024) + " KB · " + file.author + " · " + dateTime(file.createdAt)));
+    const controls = element("div", "file-actions");
+    if (["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"].includes(file.type)) {
+      controls.appendChild(actionButton("Bekijken", () => viewAttachment(file)));
+    }
+    controls.appendChild(actionButton("Downloaden", () => downloadAttachment(file)));
+    if (!task.archived) {
+      controls.appendChild(actionButton("Verwijderen", () => {
+        if (!confirm("Dit bestand verwijderen?")) return;
+        const old = task.attachments;
+        task.attachments = old.filter(item => item.id !== file.id);
+        if (!saveProjects()) task.attachments = old;
+        renderDetail();
+      }));
+    }
+    box.appendChild(controls);
+    files.appendChild(box);
+  });
+
+  if (!task.archived) {
+    const upload = element("input");
+    upload.type = "file";
+    upload.setAttribute("aria-label", "Bestand toevoegen");
+    upload.addEventListener("change", async () => {
+      const file = upload.files[0];
+      if (file) await attachFile(task, file);
+      upload.value = "";
+    });
+    files.appendChild(upload);
+  }
+  content.appendChild(files);
+
+  const comments = detailSection("Opmerkingen (" + task.comments.length + ")");
+  // Oudste eerst: een doorlopend taaklogboek.
+  [...task.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach(comment => {
+    const box = element("article", "comment-card");
+    const meta = element("div", "comment-meta");
+    meta.append(element("strong", "", comment.author), element("time", "", dateTime(comment.createdAt)));
+    const text = element("p", "comment-text");
+    appendMentions(text, comment.text);
+    box.append(meta, text);
+    comments.appendChild(box);
+  });
+
+  if (!task.archived) {
+    const form = element("form");
+    const message = element("textarea");
+    message.placeholder = "Typ een update of @naam...";
+    message.required = true;
+    message.maxLength = 4000;
+
+    const mentionSelect = element("select");
+    const option = element("option", "", "Iemand taggen...");
+    option.value = "";
+    mentionSelect.appendChild(option);
+    demoUsers.filter(user => user !== currentUser).forEach(user => {
+      const next = element("option", "", "@" + user);
+      next.value = user;
+      mentionSelect.appendChild(next);
+    });
+    mentionSelect.addEventListener("change", () => {
+      if (!mentionSelect.value) return;
+      message.value += (message.value && !message.value.endsWith(" ") ? " " : "") +
+        "@" + mentionSelect.value + " ";
+      mentionSelect.value = "";
+      message.focus();
+    });
+
+    const submit = element("button", "primary", "Opmerking plaatsen");
+    submit.type = "submit";
+    form.append(element("p", "muted", "Plaatsen als " + currentUser), message, mentionSelect, submit);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const text = message.value.trim();
+      if (!text) return;
+      task.comments.push({
+        id: newId(), author: currentUser, createdAt: new Date().toISOString(),
+        text, mentions: getMentions(text)
+      });
+      if (!saveProjects()) {
+        task.comments.pop();
+        return;
+      }
+      renderDetail();
+      renderNotifications();
+    });
+    comments.appendChild(form);
+  }
+  content.appendChild(comments);
+}
+
+function totalFileBytes() {
+  return projects.reduce((total, project) => total + project.tasks.reduce(
+    (sub, task) => sub + task.attachments.reduce((sum, file) => sum + file.size, 0), 0), 0);
+}
+
+async function attachFile(task, file) {
+  if (file.size > maxFileSize || totalFileBytes() + file.size > maxAttachments) {
+    alert("Dit bestand is te groot voor de lokale proefversie. Maximaal 512 KB per bestand en ongeveer 1,5 MB totaal.");
+    return;
+  }
+  const author = currentUser;
+  try {
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const stillThere = findTask(task.id);
+    if (!stillThere || stillThere.task !== task || task.archived) return;
+    if (totalFileBytes() + file.size > maxAttachments) {
+      alert("De lokale bijlagenlimiet is bereikt.");
+      return;
+    }
+    task.attachments.push({
+      id: newId(), name: file.name, size: file.size, type: file.type || "application/octet-stream",
+      createdAt: new Date().toISOString(), author, data
+    });
+    if (!saveProjects()) task.attachments.pop();
+    if (detailTaskId === task.id) renderDetail();
+  } catch (error) {
+    alert("Het bestand kon niet worden gelezen.");
+  }
+}
+
+function fileBlob(file, type = "application/octet-stream") {
+  const encoded = file.data.split(",")[1];
+  const bytes = Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
+  return new Blob([bytes], { type });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = element("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadAttachment(file) {
+  try { downloadBlob(fileBlob(file), file.name); }
+  catch { alert("Bestand kon niet worden geopend."); }
+}
+
+function viewAttachment(file) {
+  const safe = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
+  if (!safe.includes(file.type)) return downloadAttachment(file);
+  try {
+    const url = URL.createObjectURL(fileBlob(file, file.type));
+    window.open(url, "_blank", "noopener,noreferrer");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch { alert("Bestand kon niet worden bekeken."); }
+}
+
+// Meldingen afleiden uit opmerkingen, voor de actieve demo-gebruiker.
+function getNotifications() {
+  const list = [];
+  projects.forEach(project => project.tasks.forEach(task => task.comments.forEach(comment => {
+    if (comment.author !== currentUser && comment.mentions.includes(currentUser)) {
+      list.push({ project, task, comment, key: currentUser + "|" + comment.id });
+    }
+  })));
+  return list.sort((a, b) => b.comment.createdAt.localeCompare(a.comment.createdAt));
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(settingsKey, JSON.stringify({ currentUser, readNotifications }));
+  } catch { console.warn("Meldingsinstellingen zijn niet opgeslagen."); }
+}
+
+function renderNotifications() {
+  const notifications = getNotifications();
+  const unread = notifications.filter(item => !readNotifications.includes(item.key)).length;
+  document.getElementById("notification-count").textContent = unread;
+  const list = document.getElementById("notifications-list");
+  list.replaceChildren();
+  if (!notifications.length) list.appendChild(element("p", "muted", "Geen meldingen voor " + currentUser + "."));
+
+  notifications.forEach(({ project, task, comment, key }) => {
+    const card = element("div", "notification-card" + (readNotifications.includes(key) ? "" : " unread"));
+    card.append(element("strong", "", comment.author + " heeft je getagd"),
+      element("p", "", project.name + " / " + task.name),
+      element("small", "file-meta", dateTime(comment.createdAt)),
+      actionButton("Open taak", () => {
+        if (!readNotifications.includes(key)) readNotifications.push(key);
+        saveSettings();
+        document.getElementById("notification-dialog").close();
+        activeProjectId = project.id;
+        activeView = task.archived ? "archive" : "table";
+        document.getElementById("search").value = "";
+        document.getElementById("deadline-filter").value = "all";
+        render();
+        openTask(task.id);
+      }));
+    list.appendChild(card);
+  });
+}
+
+// Back-ups bevatten alle projectgegevens, inclusief bijlagen.
+function exportBackup() {
+  const backup = { version: 1, projects, settings: { currentUser, readNotifications } };
+  downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
+    "flowday-backup-" + dateKey(new Date()) + ".json");
+}
+
+function validBackup(data) {
+  const str = value => typeof value === "string";
+  const ids = new Set();
+  const unique = id => str(id) && id.length > 0 && !ids.has(id) && !!ids.add(id);
+  return data && data.version === 1 && Array.isArray(data.projects) && data.projects.length > 0 &&
+    data.projects.every(project =>
+      project && unique(project.id) && str(project.name) &&
+      Array.isArray(project.groups) && project.groups.length > 0 && project.groups.every(str) &&
+      Array.isArray(project.tasks) && project.tasks.every(task =>
+        task && unique(task.id) && str(task.name) && str(task.owner) &&
+        ["todo", "working", "done", "blocked"].includes(task.status) &&
+        ["low", "normal", "high", "urgent"].includes(task.priority) &&
+        str(task.date) && Array.isArray(task.subitems) &&
+        task.subitems.every(item => item && unique(item.id) && str(item.name) && typeof item.done === "boolean") &&
+        Array.isArray(task.comments) && task.comments.every(comment =>
+          comment && unique(comment.id) && str(comment.author) && str(comment.createdAt) &&
+          str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(str)) &&
+        Array.isArray(task.attachments) && task.attachments.every(file =>
+          file && unique(file.id) && str(file.name) && str(file.type) && str(file.author) &&
+          str(file.createdAt) && Number.isFinite(file.size) && file.size >= 0 &&
+          file.size <= maxFileSize && str(file.data) && /^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(file.data))
+      ));
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) { alert("Back-up is te groot."); return; }
+  try {
+    const data = JSON.parse(await file.text());
+    if (!validBackup(data)) { alert("Dit is geen geldige Flowday 1.1-back-up."); return; }
+    if (!confirm("De back-up vervangt alle huidige lokale projecten. Heb je zo nodig eerst een export gemaakt?")) return;
+    const incoming = prepareProjects(data.projects);
+    localStorage.setItem(storageKey, JSON.stringify(incoming));
+    projects = incoming;
+    currentUser = demoUsers.includes(data.settings?.currentUser) ? data.settings.currentUser : demoUsers[0];
+    readNotifications = Array.isArray(data.settings?.readNotifications) ?
+      data.settings.readNotifications.filter(item => typeof item === "string") : [];
+    saveSettings();
+    document.getElementById("demo-user").value = currentUser;
+    activeProjectId = projects[0].id;
+    activeView = "table";
+    expandedTasks.clear();
+    collapsedGroups.clear();
+    document.getElementById("search").value = "";
+    document.getElementById("deadline-filter").value = "all";
+    render();
+  } catch { alert("Importeren is niet gelukt. Controleer het bestand en probeer opnieuw."); }
+}
+
+// Nieuwe knoppen eenmalig verbinden.
+function initFeatures() {
+  try {
+    const settings = JSON.parse(localStorage.getItem(settingsKey));
+    if (demoUsers.includes(settings?.currentUser)) currentUser = settings.currentUser;
+    if (Array.isArray(settings?.readNotifications)) readNotifications = settings.readNotifications;
+  } catch { /* Gebruik de standaardinstellingen. */ }
+
+  const user = document.getElementById("demo-user");
+  demoUsers.forEach(name => {
+    const option = element("option", "", name);
+    option.value = name;
+    user.appendChild(option);
+  });
+  user.value = currentUser;
+  user.addEventListener("change", () => {
+    currentUser = user.value;
+    saveSettings();
+    renderNotifications();
+  });
+
+  document.getElementById("add-group").addEventListener("click", addGroup);
+  document.getElementById("close-task").addEventListener("click", () => {
+    document.getElementById("task-dialog").close();
+  });
+  document.getElementById("notification-button").addEventListener("click", () => {
+    renderNotifications();
+    document.getElementById("notification-dialog").showModal();
+  });
+  document.getElementById("close-notifications").addEventListener("click", () => {
+    document.getElementById("notification-dialog").close();
+  });
+  document.getElementById("read-all").addEventListener("click", () => {
+    getNotifications().forEach(item => {
+      if (!readNotifications.includes(item.key)) readNotifications.push(item.key);
+    });
+    saveSettings();
+    renderNotifications();
+  });
+
+  document.getElementById("calendar-prev").addEventListener("click", () => {
+    calendarMonth.setMonth(calendarMonth.getMonth() - 1);
+    renderTasks();
+  });
+  document.getElementById("calendar-next").addEventListener("click", () => {
+    calendarMonth.setMonth(calendarMonth.getMonth() + 1);
+    renderTasks();
+  });
+  document.getElementById("calendar-today").addEventListener("click", () => {
+    calendarMonth = new Date();
+    calendarMonth.setDate(1);
+    renderTasks();
+  });
+
+  document.getElementById("backup-export").addEventListener("click", exportBackup);
+  document.getElementById("backup-import").addEventListener("click", () => {
+    document.getElementById("backup-file").click();
+  });
+  document.getElementById("backup-file").addEventListener("change", async event => {
+    await importBackup(event.target.files[0]);
+    event.target.value = "";
+  });
+}

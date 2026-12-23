@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flowday</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="features.js" defer></script>
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">F</span>
+      <div>Flowday<small>Werkruimte</small></div>
+    </div>
+
+    <p class="side-label">MIJN PROJECTEN</p>
+    <nav id="project-list" aria-label="Projecten"></nav>
+    <button id="new-project" class="new-project" type="button">+ Nieuw project</button>
+    <div class="sidebar-footer">
+      <button id="backup-export" class="new-project" type="button">↓ Back-up exporteren</button>
+      <button id="backup-import" class="new-project" type="button">↑ Back-up importeren</button>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      <p>Lokale proefversie</p>
+    </div>
+  </aside>
+
+  <main>
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">PROJECTBEHEER / OVERZICHT</p>
+        <h1 id="project-title"></h1>
+        <p class="muted">Alle taken, deadlines en voortgang op één plek.</p>
+      </div>
+      <div class="header-tools">
+        <label class="demo-user">Demo-gebruiker
+          <select id="demo-user"></select>
+        </label>
+        <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen">🔔 <span id="notification-count">0</span></button>
+        <span class="badge">PROEFVERSIE 1.1</span>
+      </div>
+    </header>
+
+    <section class="summary" aria-label="Projectvoortgang">
+      <div class="card">
+        <span>Totaal taken</span>
+        <strong id="total-count">0</strong>
+      </div>
+      <div class="card">
+        <span>In uitvoering</span>
+        <strong id="working-count">0</strong>
+      </div>
+      <div class="card">
+        <span>Afgerond</span>
+        <strong id="done-count">0</strong>
+      </div>
+      <div class="card progress-card">
+        <span>Projectvoortgang</span>
+        <strong id="progress-value">0%</strong>
+        <div class="progress-track"><div id="progress-bar"></div></div>
+      </div>
+    </section>
+
+    <section class="board">
+      <div class="board-header">
+        <div>
+          <h2>Takenbord</h2>
+          <p class="muted">Klik op een veld om het aan te passen.</p>
+        </div>
+        <input id="search" type="search" placeholder="Zoek taken, naam of subitem..." aria-label="Zoek taken">
+      </div>
+
+      <div class="board-toolbar">
+        <nav class="tabs" aria-label="Bordweergave">
+          <button type="button" class="view-tab active" data-view="table">▤ Tabel</button>
+          <button type="button" class="view-tab" data-view="kanban">▥ Kanban</button>
+          <button type="button" class="view-tab" data-view="calendar">▦ Kalender</button>
+          <button type="button" class="view-tab" data-view="archive">▣ Archief <span id="archive-count">0</span></button>
+        </nav>
+        <button id="add-group" class="small-button" type="button">+ Groep</button>
+        <select id="deadline-filter" aria-label="Deadlinefilter">
+          <option value="all">Alle deadlines</option>
+          <option value="overdue">Te laat</option>
+          <option value="today">Vandaag</option>
+          <option value="soon">Komende 7 dagen</option>
+          <option value="none">Geen deadline</option>
+        </select>
+      </div>
+
+      <form id="task-form" class="add-form">
+        <input id="task-name" placeholder="Nieuwe taak..." aria-label="Nieuwe taak" required>
+        <select id="task-group" aria-label="Groep voor nieuwe taak"></select>
+        <button class="primary" type="submit">+ Taak toevoegen</button>
+      </form>
+
+      <div class="table-wrap" id="table-view">
+        <table>
+          <thead>
+            <tr>
+              <th>Taak</th>
+              <th>Verantwoordelijke</th>
+              <th>Status</th>
+              <th>Prioriteit</th>
+              <th>Deadline</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="task-list"></tbody>
+        </table>
+      </div>
+      <div id="kanban-view" class="kanban" hidden></div>
+      <div id="calendar-view" hidden>
+        <div class="calendar-toolbar">
+          <button id="calendar-prev" class="small-button" type="button">←</button>
+          <h3 id="calendar-title"></h3>
+          <button id="calendar-next" class="small-button" type="button">→</button>
+          <button id="calendar-today" class="small-button" type="button">Vandaag</button>
+        </div>
+        <div id="calendar-grid" class="calendar-grid"></div>
+      </div>
+      <p class="empty" id="empty-message" hidden>Geen taken gevonden.</p>
+    </section>
+  </main>
+  <dialog id="task-dialog" class="drawer" aria-label="Taakdetails">
+    <div class="drawer-header">
+      <div><p class="eyebrow">TAAKDETAILS</p><h2 id="detail-title"></h2></div>
+      <button id="close-task" class="delete" type="button" aria-label="Sluiten">×</button>
+    </div>
+    <div id="detail-content"></div>
+  </dialog>
+
+  <dialog id="notification-dialog" class="notification-dialog" aria-label="Meldingen">
+    <div class="drawer-header">
+      <h2>Meldingen</h2>
+      <button id="close-notifications" class="delete" type="button" aria-label="Sluiten">×</button>
+    </div>
+    <button id="read-all" class="small-button" type="button">Alles als gelezen markeren</button>
+    <div id="notifications-list"></div>
+  </dialog>
+</body>
+</html>
