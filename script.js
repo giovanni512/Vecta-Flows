@@ -361,12 +361,54 @@ function initials(name) {
   return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join("") || "–";
 }
 
+// Kies een verantwoordelijke uit de gebruikers met bordtoegang.
+function makeOwnerSelect(task) {
+  const project = findTask(task.id)?.project || getProject();
+  const select = element("select", "owner-select");
+  select.setAttribute("aria-label", "Verantwoordelijke");
+  select.disabled = task.archived;
+  const empty = element("option", "", "Niet toegewezen");
+  empty.value = "";
+  select.appendChild(empty);
+
+  const allowed = demoUsers.filter(user => canAccessProjectAs(project, user));
+  allowed.forEach(user => {
+    const option = element("option", "", user);
+    option.value = user;
+    select.appendChild(option);
+  });
+
+  // Bewaar oudere invoer of een ingetrokken toewijzing zichtbaar,
+  // maar bied deze niet opnieuw aan als geldige verantwoordelijke.
+  if (task.owner && !allowed.includes(task.owner)) {
+    const legacy = element("option", "", task.owner + " (oude toewijzing)");
+    legacy.value = task.owner;
+    legacy.disabled = true;
+    select.appendChild(legacy);
+  }
+
+  select.value = task.owner || "";
+  select.addEventListener("change", () => {
+    const chosen = select.value;
+    if (chosen && !allowed.includes(chosen)) {
+      select.value = task.owner || "";
+      return;
+    }
+    const previous = task.owner;
+    task.owner = chosen;
+    if (!saveProjects()) {
+      task.owner = previous;
+      select.value = previous || "";
+    }
+  });
+  return select;
+}
+
 function makePeople(task) {
   const wrap = element("div", "people-cell");
-  const avatar = element("span", "person-avatar", initials(task.owner));
-  const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
-  owner.disabled = task.archived;
-  owner.addEventListener("change", () => { avatar.textContent = initials(task.owner); });
+  const avatar = element("span", "person-avatar", initials(task.owner || ""));
+  const owner = makeOwnerSelect(task);
+  owner.addEventListener("change", () => { avatar.textContent = initials(task.owner || ""); });
   wrap.append(avatar, owner);
   return wrap;
 }
@@ -525,7 +567,7 @@ function makeCard(task) {
   });
 
   const name = makeInput(task, "name", "text", "Taaknaam");
-  const owner = makeInput(task, "owner", "text", "Verantwoordelijke");
+  const owner = makeOwnerSelect(task);
 
   const ownerLabel = document.createElement("span");
   ownerLabel.className = "card-field";
@@ -702,7 +744,7 @@ document.getElementById("new-project-form").addEventListener("submit", event => 
   const visibility = document.getElementById("new-project-visibility").value === "private" ? "private" : "shared";
   const project = {
     id: newId(), name, workspaceId: activeWorkspaceId, groups: ["Algemeen"], steps: [],
-    stepLabels: {}, columnLabels: {}, tasks: [], owner: currentUser, visibility
+    stepLabels: {}, columnLabels: {}, tasks: [], owner: currentUser, visibility, members: []
   };
   projects.push(project);
   if (!saveProjects()) { projects.pop(); return; }

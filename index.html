@@ -51,6 +51,7 @@
             <option value="private">Privébord</option>
           </select>
           <span id="visibility-label" class="visibility-label"></span>
+          <button id="share-project" class="small-button share-button" type="button" aria-label="Privébord delen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg><span>Delen</span></button>
           <button id="delete-project" class="small-button danger-button" type="button" title="Project verwijderen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg><span>Verwijderen</span></button>
         </div>
       </div>
@@ -151,10 +152,26 @@
       <label>Projectnaam<input id="new-project-name" required maxlength="100" placeholder="Bijv. Productontwikkeling"></label>
       <label>Zichtbaarheid<select id="new-project-visibility">
         <option value="shared">Gedeeld met alle demo-gebruikers</option>
-        <option value="private">Privé voor de huidige demo-gebruiker</option>
+        <option value="private">Privé: alleen eigenaar en geselecteerde gebruikers</option>
       </select></label>
       <p class="muted" id="new-project-owner"></p>
       <button type="submit" class="primary">Bord aanmaken</button>
+    </form>
+  </dialog>
+  <dialog id="share-dialog" class="notification-dialog share-dialog" aria-label="Privébord delen">
+    <div class="drawer-header">
+      <div><p class="eyebrow">BORDTOEGANG</p><h2 id="share-title">Privébord delen</h2></div>
+      <button id="close-share" class="delete" type="button" aria-label="Sluiten">×</button>
+    </div>
+    <p class="muted" id="share-owner"></p>
+    <p class="muted">Selecteer welke demo-gebruikers dit bord mogen zien en bewerken. Wie je uitvinkt, verliest toegang in de demo.</p>
+    <form id="share-form" class="new-project-form">
+      <div id="share-members" class="share-members"></div>
+      <p class="muted">Dit is een lokale demonstratie van rechten, geen echte beveiliging.</p>
+      <div class="share-footer">
+        <button id="cancel-share" type="button" class="small-button">Annuleren</button>
+        <button type="submit" class="primary">Toegang opslaan</button>
+      </div>
     </form>
   </dialog>
   <dialog id="task-dialog" class="drawer" aria-label="Taakdetails">

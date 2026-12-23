@@ -1284,3 +1284,34 @@ dialog::backdrop { background: rgba(12, 41, 28, .36); backdrop-filter: blur(2px)
 @media(max-width: 650px) {
   #delete-project.danger-button { padding: 6px 8px; }
 }
+
+
+/* Selectief delen van een privébord (lokale demo). */
+#share-project.share-button {
+  background: #e9f4eb; color: #15583b; border-color: #cee3d3;
+}
+#share-project.share-button:hover:not(:disabled) { background: #dcefe1; border-color: #aad0b5; }
+.share-dialog { width: min(460px, 92vw); }
+.share-members { display: grid; gap: 7px; }
+.share-member {
+  display: flex !important; align-items: center; gap: 12px !important;
+  padding: 11px 12px; border: 1px solid #dfe9df; border-radius: 9px;
+  background: #fafcf9; cursor: pointer;
+}
+.share-member:has(input:checked) { background: #eaf5ec; border-color: #b9d9c1; }
+.share-member .person-avatar { flex-basis: 31px; width: 31px; height: 31px; font-size: 11px; }
+.share-member .share-name { color: #1d4730; flex: 1; font-weight: 650; }
+.share-member input[type="checkbox"] { width: 18px; height: 18px; accent-color: #1e7650; }
+.share-footer { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+
+
+/* Verantwoordelijke is een gebruikerskeuzelijst, geen vrij tekstveld. */
+.people-cell .owner-select {
+  flex: 1; min-width: 0; width: 100%; padding: 5px 3px; border: 1px solid transparent;
+  background: transparent; color: #355342; font-size: 11px; border-radius: 6px;
+}
+.people-cell .owner-select:hover, .people-cell .owner-select:focus {
+  background: #fff; border-color: #cee3d2;
+}
+.kanban-card .owner-select { background: #f9fbf8; border-color: #dce8dd; }
+.owner-select option:disabled { color: #8b948e; }

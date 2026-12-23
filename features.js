@@ -33,6 +33,8 @@ function prepareProjects(data) {
     if (!Array.isArray(project.steps)) project.steps = [];
     if (!demoUsers.includes(project.owner)) project.owner = demoUsers[0];
     if (project.visibility !== "private") project.visibility = "shared";
+    project.members = Array.isArray(project.members) ?
+      [...new Set(project.members.filter(name => demoUsers.includes(name) && name !== project.owner))] : [];
     if (!project.stepLabels || typeof project.stepLabels !== "object") project.stepLabels = {};
     if (!project.columnLabels || typeof project.columnLabels !== "object") project.columnLabels = {};
     project.tasks.forEach(task => {
@@ -269,8 +271,17 @@ function saveWorkspaceState() {
   }
 }
 
+function canAccessProjectAs(project, user) {
+  return project.visibility !== "private" || project.owner === user ||
+    (Array.isArray(project.members) && project.members.includes(user));
+}
+
 function canSeeProject(project) {
-  return project.visibility !== "private" || project.owner === currentUser;
+  return canAccessProjectAs(project, currentUser);
+}
+
+function allowedMentions(project, text) {
+  return getMentions(text).filter(user => canAccessProjectAs(project, user));
 }
 
 function ensureAccessibleProject() {
@@ -284,7 +295,17 @@ function renderPrivacy(project) {
   if (!project) return;
   select.value = project.visibility;
   select.disabled = project.owner !== currentUser;
-  label.textContent = project.visibility === "private" ? "🔒 Alleen " + project.owner : "● Gedeeld";
+  const count = project.members?.length || 0;
+  label.textContent = project.visibility === "private"
+    ? (count ? "🔒 " + (count + 1) + " gebruikers" : "🔒 Alleen " + project.owner)
+    : "● Gedeeld";
+  label.title = project.visibility === "private"
+    ? "Eigenaar: " + project.owner + (count ? " · Toegang: " + project.members.join(", ") : "")
+    : "Toegankelijk voor alle demo-gebruikers";
+  const share = document.getElementById("share-project");
+  share.hidden = project.visibility !== "private";
+  share.disabled = project.owner !== currentUser;
+  share.title = share.disabled ? "Alleen de eigenaar kan toegang beheren" : "Geselecteerde gebruikers uitnodigen";
   label.className = "visibility-label " + project.visibility;
   const remove = document.getElementById("delete-project");
   remove.disabled = project.owner !== currentUser;
@@ -298,6 +319,51 @@ function setVisibility(value) {
   project.visibility = value;
   if (!saveProjects()) project.visibility = previous;
   render();
+}
+
+// Het privébord is deelbaar met een selecte lijst demo-gebruikers.
+function setBoardMembers(project, members) {
+  if (!project || project.owner !== currentUser || project.visibility !== "private") return false;
+  const before = project.members || [];
+  const allowed = [...new Set(members.filter(user => demoUsers.includes(user) && user !== project.owner))];
+  project.members = allowed;
+  if (!saveProjects()) { project.members = before; return false; }
+  render();
+  return true;
+}
+
+function openShareDialog() {
+  const project = getProject();
+  if (!project || project.visibility !== "private" || project.owner !== currentUser) return;
+  document.getElementById("share-title").textContent = 'Delen: ' + project.name;
+  document.getElementById("share-owner").textContent = "Eigenaar: " + project.owner;
+  const list = document.getElementById("share-members");
+  list.replaceChildren();
+  demoUsers.filter(user => user !== project.owner).forEach(user => {
+    const row = element("label", "share-member");
+    const avatar = element("span", "person-avatar", user.slice(0, 2).toUpperCase());
+    const name = element("span", "share-name", user);
+    const checkbox = element("input");
+    checkbox.type = "checkbox";
+    checkbox.value = user;
+    checkbox.checked = (project.members || []).includes(user);
+    row.append(avatar, name, checkbox);
+    list.appendChild(row);
+  });
+  document.getElementById("share-dialog").showModal();
+}
+
+function initSharing() {
+  document.getElementById("share-project").addEventListener("click", openShareDialog);
+  ["close-share", "cancel-share"].forEach(id => {
+    document.getElementById(id).addEventListener("click", () => document.getElementById("share-dialog").close());
+  });
+  document.getElementById("share-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const selected = [...document.getElementById("share-members").querySelectorAll('input[type="checkbox"]:checked')]
+      .map(input => input.value);
+    if (setBoardMembers(getProject(), selected)) document.getElementById("share-dialog").close();
+  });
 }
 
 function getWorkspace() {
@@ -609,6 +675,12 @@ function renderDetail() {
   label.appendChild(groups);
   info.appendChild(label);
 
+  const ownerLabel = element("label", "", "Verantwoordelijke");
+  const ownerSelect = makeOwnerSelect(task);
+  ownerSelect.addEventListener("change", renderTasks);
+  ownerLabel.appendChild(ownerSelect);
+  info.appendChild(ownerLabel);
+
   const notesLabel = element("label", "", "Omschrijving");
   const description = element("textarea");
   description.placeholder = "Beschrijf de taak...";
@@ -685,7 +757,7 @@ function renderDetail() {
     const option = element("option", "", "Iemand taggen...");
     option.value = "";
     mentionSelect.appendChild(option);
-    demoUsers.filter(user => user !== currentUser && project.visibility !== "private").forEach(user => {
+    demoUsers.filter(user => user !== currentUser && canAccessProjectAs(project, user)).forEach(user => {
       const next = element("option", "", "@" + user);
       next.value = user;
       mentionSelect.appendChild(next);
@@ -707,7 +779,7 @@ function renderDetail() {
       if (!text) return;
       task.comments.push({
         id: newId(), author: currentUser, createdAt: new Date().toISOString(),
-        text, mentions: getMentions(text)
+        text, mentions: allowedMentions(project, text)
       });
       if (!saveProjects()) {
         task.comments.pop();
@@ -834,7 +906,7 @@ function makeSubComments(task, item, locked) {
       if (!text) return;
       item.comments.push({
         id: newId(), author: currentUser, createdAt: new Date().toISOString(),
-        text, mentions: getMentions(text)
+        text, mentions: allowedMentions(findTask(task.id)?.project || { visibility: "private", owner: currentUser }, text)
       });
       if (!saveProjects()) {
         item.comments.pop();
@@ -977,6 +1049,7 @@ function initFeatures() {
     if (Array.isArray(settings?.readNotifications)) readNotifications = settings.readNotifications;
   } catch { /* Gebruik de standaardinstellingen. */ }
   initWorkspaces();
+  initSharing();
 
   const user = document.getElementById("demo-user");
   demoUsers.forEach(name => {
@@ -990,6 +1063,8 @@ function initFeatures() {
     saveSettings();
     const detail = document.getElementById("task-dialog");
     if (detail.open) detail.close();
+    const share = document.getElementById("share-dialog");
+    if (share.open) share.close();
     detailTaskId = null;
     ensureAccessibleProject();
     resetWorkspaceFilters();
