@@ -1383,3 +1383,24 @@ dialog::backdrop { background: rgba(12, 41, 28, .36); backdrop-filter: blur(2px)
 .nested-details > summary { font-size: 10px; color: #527a5d; }
 .nested-details .subitem-block { background: #f7faf6; }
 @media(prefers-reduced-motion: reduce) { .workspace-children { animation: none; } }
+
+/* Vecta Verde: officieel wit logo op de groene zijbalk. */
+.brand-mark {
+  width: min(100%, 174px);
+  height: 79px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+}
+.brand-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: left center;
+}
+@media (max-width: 650px) {
+  .brand-mark { width: 134px; height: 61px; flex: 0 0 134px; }
+}
