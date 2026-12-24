@@ -1,4 +1,4 @@
-/* Vecta Flows 1.5 - zelfstandig script, inclusief native bevestigingsvensters. */
+/* Vecta Flows 1.6 - zelfstandig script inclusief persoonlijke Home. */
 (function () {
   try {
 // Vecta Flows - groepen, kalender, taakdetails en demo-meldingen.
@@ -27,36 +27,73 @@ function actionButton(text, handler, className = "small-button") {
   return button;
 }
 
-// Eigen Vecta Flows-bevestiging, zonder browsermelding.
-function confirmDelete(title, message) {
+// Alle dialoogvensters horen bij de site zelf, niet bij de browser.
+function siteDialog(title, message, icon = "◉") {
+  const dialog = element("dialog", "delete-confirm-dialog site-dialog");
+  const heading = element("h2", "", title);
+  const text = element("p", "", message || "");
+  heading.id = "site-title-" + newId();
+  text.id = "site-message-" + newId();
+  dialog.setAttribute("aria-labelledby", heading.id);
+  if (message) dialog.setAttribute("aria-describedby", text.id);
+  const symbol = element("div", "delete-confirm-icon site-dialog-icon", icon);
+  symbol.setAttribute("aria-hidden", "true");
+  dialog.append(symbol,heading);
+  if (message) dialog.appendChild(text);
+  document.body.appendChild(dialog);
+  return dialog;
+}
+function confirmSite(title, message, acceptLabel = "Doorgaan", danger = false) {
   return new Promise(resolve => {
-    const dialog = element("dialog", "delete-confirm-dialog");
-    dialog.setAttribute("aria-labelledby", "delete-confirm-title");
-    dialog.setAttribute("aria-describedby", "delete-confirm-message");
-    const icon = element("div", "delete-confirm-icon", "!");
-    icon.setAttribute("aria-hidden", "true");
-    const heading = element("h2", "", title);
-    heading.id = "delete-confirm-title";
-    const text = element("p", "", message);
-    text.id = "delete-confirm-message";
+    const dialog = siteDialog(title, message, danger ? "!" : "◉");
+    if (danger) dialog.classList.add("site-dialog-danger");
     const footer = element("div", "delete-confirm-footer");
     let confirmed = false;
     const cancel = actionButton("Annuleren", () => dialog.close(), "small-button");
     cancel.autofocus = true;
-    const accept = actionButton("Definitief verwijderen", () => {
+    const accept = actionButton(acceptLabel, () => {
       confirmed = true;
       dialog.close();
-    }, "delete-confirm-button");
-    footer.append(cancel, accept);
-    dialog.append(icon, heading, text, footer);
-    dialog.addEventListener("close", () => {
-      dialog.remove();
-      resolve(confirmed);
-    }, { once: true });
-    document.body.appendChild(dialog);
+    }, danger ? "delete-confirm-button" : "primary");
+    footer.append(cancel,accept);
+    dialog.appendChild(footer);
+    dialog.addEventListener("close",()=>{dialog.remove();resolve(confirmed);},{once:true});
     dialog.showModal();
     cancel.focus();
   });
+}
+function confirmDelete(title,message) {
+  return confirmSite(title,message,"Definitief verwijderen",true);
+}
+function promptSite(title, value = "") {
+  return new Promise(resolve=>{
+    const dialog=siteDialog(title,"","✎");
+    const form=element("form","site-prompt-form");
+    const input=element("input");
+    input.value=value;
+    input.required=true;
+    input.maxLength=100;
+    input.placeholder="Voer een naam in...";
+    input.setAttribute("aria-label",title);
+    const footer=element("div","delete-confirm-footer");
+    const cancel=actionButton("Annuleren",()=>dialog.close(),"small-button");
+    const submit=element("button","primary",value?"Opslaan":"Toevoegen");
+    submit.type="submit";
+    footer.append(cancel,submit);form.append(input,footer);dialog.appendChild(form);
+    let result=null;
+    form.addEventListener("submit",e=>{e.preventDefault();if(!input.value.trim())return;result=input.value.trim();dialog.close();});
+    dialog.addEventListener("close",()=>{dialog.remove();resolve(result);},{once:true});
+    dialog.showModal();input.focus();input.select();
+  });
+}
+function showSiteNotice(message) {
+  const dialog=siteDialog("Even opletten",message,"!");
+  dialog.classList.add("site-dialog-danger");
+  const footer=element("div","delete-confirm-footer");
+  const ok=actionButton("Begrepen",()=>dialog.close(),"primary");
+  footer.appendChild(ok);dialog.appendChild(footer);
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  dialog.showModal();ok.focus();
 }
 
 // Subitems kunnen zelf kinderen hebben. De oudste data wordt automatisch aangevuld.
@@ -153,13 +190,13 @@ function renderGroupOptions() {
   selectGroups(select, getProject(), select.value);
 }
 
-function addGroup() {
-  const value = prompt("Naam van de nieuwe groep:");
+async function addGroup() {
+  const value = await promptSite("Naam van de nieuwe groep:");
   const name = value?.trim();
   if (!name) return;
   const project = getProject();
   if (project.groups.some(group => group.toLowerCase() === name.toLowerCase())) {
-    alert("Deze groep bestaat al.");
+    showSiteNotice("Deze groep bestaat al.");
     return;
   }
   project.groups.push(name);
@@ -168,12 +205,12 @@ function addGroup() {
   document.getElementById("task-group").value = name;
 }
 
-function renameGroup(group) {
+async function renameGroup(group) {
   const project = getProject();
-  const next = prompt("Nieuwe groepsnaam:", group)?.trim();
+  const next = (await promptSite("Nieuwe groepsnaam:", group))?.trim();
   if (!next || next === group) return;
   if (project.groups.some(name => name.toLowerCase() === next.toLowerCase())) {
-    alert("Deze groepsnaam bestaat al.");
+    showSiteNotice("Deze groepsnaam bestaat al.");
     return;
   }
   project.groups = project.groups.map(name => name === group ? next : name);
@@ -189,9 +226,9 @@ const tableColumns = [
 ];
 const groupColors = ["#187650", "#365f9a", "#b9812d", "#8667a8", "#48888c"];
 
-function renameColumn(key, defaultName) {
+async function renameColumn(key, defaultName) {
   const project = getProject();
-  const next = prompt("Nieuwe kolomtitel:", project.columnLabels[key] || defaultName)?.trim();
+  const next = (await promptSite("Nieuwe kolomtitel:", project.columnLabels[key] || defaultName))?.trim();
   if (!next) return;
   project.columnLabels[key] = next.slice(0, 40);
   saveProjects();
@@ -342,7 +379,9 @@ function loadWorkspaceState(state) {
     result.activeProjectId : members[0]?.id || null;
   expandedWorkspaces.clear();
   if (Array.isArray(result.expandedIds)) {
-    result.expandedIds.filter(id => workspaces.some(w => w.id === id)).forEach(id => expandedWorkspaces.add(id));
+    const validOpen = result.expandedIds.filter(id => workspaces.some(w=>w.id===id));
+    const selected = validOpen.includes(activeWorkspaceId) ? activeWorkspaceId : validOpen[0];
+    if (selected) expandedWorkspaces.add(selected);
   } else expandedWorkspaces.add(activeWorkspaceId);
   if (changed) saveProjects();
 }
@@ -356,7 +395,7 @@ function saveWorkspaceState() {
     localStorage.setItem(workspaceKey, JSON.stringify(workspaceState()));
     return true;
   } catch {
-    alert("Werkruimte-instellingen konden niet worden opgeslagen.");
+    showSiteNotice("Werkruimte-instellingen konden niet worden opgeslagen.");
     return false;
   }
 }
@@ -472,18 +511,21 @@ function resetWorkspaceFilters() {
 
 function switchWorkspace(id) {
   if (!workspaces.some(workspace => workspace.id === id)) return;
+  homeMode = false;
+  editingHome = false;
   activeWorkspaceId = id;
+  expandedWorkspaces.clear();
   expandedWorkspaces.add(id);
   activeProjectId = projects.find(project => project.workspaceId === id && canSeeProject(project))?.id || null;
   resetWorkspaceFilters();
   render();
 }
 
-function createWorkspace() {
-  const name = prompt("Hoe heet de nieuwe werkruimte?")?.trim();
+async function createWorkspace() {
+  const name = (await promptSite("Hoe heet de nieuwe werkruimte?"))?.trim();
   if (!name) return;
   if (workspaces.some(w => w.name.toLowerCase() === name.toLowerCase())) {
-    alert("Deze werkruimte bestaat al.");
+    showSiteNotice("Deze werkruimte bestaat al.");
     return;
   }
   const workspace = { id: "ws-" + newId(), name: name.slice(0, 80) };
@@ -491,22 +533,23 @@ function createWorkspace() {
   switchWorkspace(workspace.id);
 }
 
-function renameWorkspace() {
-  const workspace = getWorkspace();
-  const name = prompt("Nieuwe naam:", workspace.name)?.trim();
+async function renameWorkspace(id = activeWorkspaceId) {
+  const workspace = workspaces.find(w=>w.id===id);
+  if (!workspace) return;
+  const name = (await promptSite("Nieuwe naam:", workspace.name))?.trim();
   if (!name || name === workspace.name) return;
   if (workspaces.some(w => w.id !== workspace.id && w.name.toLowerCase() === name.toLowerCase())) {
-    alert("Deze werkruimtenaam bestaat al.");
+    showSiteNotice("Deze werkruimtenaam bestaat al.");
     return;
   }
   workspace.name = name.slice(0, 80);
   render();
 }
 
-function renameProject() {
+async function renameProject() {
   const project = getProject();
   if (!project) return;
-  const name = prompt("Nieuwe projectnaam:", project.name)?.trim();
+  const name = (await promptSite("Nieuwe projectnaam:", project.name))?.trim();
   if (!name) return;
   project.name = name.slice(0, 100);
   saveProjects();
@@ -538,24 +581,28 @@ async function deleteProject() {
   render();
 }
 
-async function deleteWorkspace() {
-  const workspace = getWorkspace();
+async function deleteWorkspace(id = activeWorkspaceId) {
+  const workspace = workspaces.find(w=>w.id===id);
+  if (!workspace) return;
   // Controleer ook privéborden die niet zichtbaar zijn voor de demo-gebruiker.
   if (projects.some(project => project.workspaceId === workspace.id)) {
-    alert("Verplaats of verwijder eerst alle projecten in deze werkruimte. Een werkruimte met borden kan niet worden verwijderd.");
+    showSiteNotice("Verplaats of verwijder eerst alle projecten in deze werkruimte. Een werkruimte met borden kan niet worden verwijderd.");
     return;
   }
   if (workspaces.length <= 1) {
-    alert("Vecta Flows heeft altijd minimaal één werkruimte nodig. Maak eerst een nieuwe werkruimte aan of wijzig de naam van deze.");
+    showSiteNotice("Vecta Flows heeft altijd minimaal één werkruimte nodig. Maak eerst een nieuwe werkruimte aan of wijzig de naam van deze.");
     return;
   }
   if (!await confirmDelete("Werkruimte verwijderen?", "De lege werkruimte ‘" + workspace.name + "’ wordt definitief verwijderd.")) return;
   const previous = workspaceState();
   workspaces = workspaces.filter(item => item.id !== workspace.id);
-  activeWorkspaceId = workspaces[0].id;
   expandedWorkspaces.delete(workspace.id);
-  expandedWorkspaces.add(activeWorkspaceId);
-  activeProjectId = projects.find(project => project.workspaceId === activeWorkspaceId && canSeeProject(project))?.id || null;
+  if (activeWorkspaceId === workspace.id) {
+    activeWorkspaceId = workspaces[0].id;
+    expandedWorkspaces.clear();
+    expandedWorkspaces.add(activeWorkspaceId);
+    activeProjectId = projects.find(project => project.workspaceId === activeWorkspaceId && canSeeProject(project))?.id || null;
+  }
   if (!saveWorkspaceState()) {
     workspaces = previous.workspaces;
     activeWorkspaceId = previous.activeWorkspaceId;
@@ -580,6 +627,7 @@ function moveProject(id) {
     return;
   }
   activeWorkspaceId = id;
+  expandedWorkspaces.clear();
   expandedWorkspaces.add(id);
   activeProjectId = project.id;
   resetWorkspaceFilters();
@@ -623,12 +671,12 @@ function stepOptions(project) {
   return options.map(([id, label]) => [id, typeof project.stepLabels[id] === "string" ? project.stepLabels[id] : label]);
 }
 
-function renameStep(id, label) {
+async function renameStep(id, label) {
   const project = getProject();
-  const next = prompt("Nieuwe naam voor deze processtap:", label)?.trim();
+  const next = (await promptSite("Nieuwe naam voor deze processtap:", label))?.trim();
   if (!next) return;
   if (stepOptions(project).some(([other, name]) => other !== id && name.toLowerCase() === next.toLowerCase())) {
-    alert("Deze stap bestaat al.");
+    showSiteNotice("Deze stap bestaat al.");
     return;
   }
   project.stepLabels[id] = next.slice(0, 60);
@@ -636,13 +684,13 @@ function renameStep(id, label) {
   render();
 }
 
-function addStep() {
-  const input = prompt("Hoe heet de nieuwe processtap? Bijvoorbeeld 'Wacht op controle'.");
+async function addStep() {
+  const input = await promptSite("Hoe heet de nieuwe processtap? Bijvoorbeeld 'Wacht op controle'.");
   const label = input?.trim();
   if (!label) return;
   const project = getProject();
   if (stepOptions(project).some(([, name]) => name.toLowerCase() === label.toLowerCase())) {
-    alert("Deze stap bestaat al.");
+    showSiteNotice("Deze stap bestaat al.");
     return;
   }
   project.steps.push({ id: "step-" + newId(), label: label.slice(0, 60) });
@@ -887,7 +935,7 @@ function totalFileBytes() {
 
 async function attachFile(task, file) {
   if (file.size > maxFileSize || totalFileBytes() + file.size > maxAttachments) {
-    alert("Dit bestand is te groot voor de lokale proefversie. Maximaal 512 KB per bestand en ongeveer 1,5 MB totaal.");
+    showSiteNotice("Dit bestand is te groot voor de lokale proefversie. Maximaal 512 KB per bestand en ongeveer 1,5 MB totaal.");
     return;
   }
   const author = currentUser;
@@ -901,7 +949,7 @@ async function attachFile(task, file) {
     const stillThere = findTask(task.id);
     if (!stillThere || stillThere.task !== task || task.archived) return;
     if (totalFileBytes() + file.size > maxAttachments) {
-      alert("De lokale bijlagenlimiet is bereikt.");
+      showSiteNotice("De lokale bijlagenlimiet is bereikt.");
       return;
     }
     task.attachments.push({
@@ -911,7 +959,7 @@ async function attachFile(task, file) {
     if (!saveProjects()) task.attachments.pop();
     if (detailTaskId === task.id) renderDetail();
   } catch (error) {
-    alert("Het bestand kon niet worden gelezen.");
+    showSiteNotice("Het bestand kon niet worden gelezen.");
   }
 }
 
@@ -934,7 +982,7 @@ function downloadBlob(blob, filename) {
 
 function downloadAttachment(file) {
   try { downloadBlob(fileBlob(file), file.name); }
-  catch { alert("Bestand kon niet worden geopend."); }
+  catch { showSiteNotice("Bestand kon niet worden geopend."); }
 }
 
 function viewAttachment(file) {
@@ -944,7 +992,7 @@ function viewAttachment(file) {
     const url = URL.createObjectURL(fileBlob(file, file.type));
     window.open(url, "_blank", "noopener,noreferrer");
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch { alert("Bestand kon niet worden bekeken."); }
+  } catch { showSiteNotice("Bestand kon niet worden bekeken."); }
 }
 
 
@@ -1048,7 +1096,10 @@ function renderNotifications() {
         if (!readNotifications.includes(key)) readNotifications.push(key);
         saveSettings();
         document.getElementById("notification-dialog").close();
+        homeMode = false;
+        editingHome = false;
         activeWorkspaceId = project.workspaceId;
+        expandedWorkspaces.clear();
         expandedWorkspaces.add(activeWorkspaceId);
         activeProjectId = project.id;
         activeView = task.archived ? "archive" : "table";
@@ -1066,8 +1117,8 @@ function renderNotifications() {
 }
 
 // Back-ups bevatten alle projectgegevens, inclusief bijlagen.
-function exportBackup() {
-  if (!confirm("Deze back-up bevat ALLE lokale borden, ook privéborden. Bewaar het bestand zorgvuldig. Doorgaan?")) return;
+async function exportBackup() {
+  if (!await confirmSite("Back-up exporteren?", "Deze back-up bevat alle lokale borden, ook privéborden. Bewaar het bestand zorgvuldig.", "Exporteren")) return;
   const backup = { version: 1, projects, workspaceState: workspaceState(), settings: { currentUser, readNotifications } };
   downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
     "vecta-flows-backup-" + dateKey(new Date()) + ".json");
@@ -1110,11 +1161,11 @@ function validBackup(data) {
 
 async function importBackup(file) {
   if (!file) return;
-  if (file.size > 4 * 1024 * 1024) { alert("Back-up is te groot."); return; }
+  if (file.size > 4 * 1024 * 1024) { showSiteNotice("Back-up is te groot."); return; }
   try {
     const data = JSON.parse(await file.text());
-    if (!validBackup(data)) { alert("Dit is geen geldige Vecta Flows-back-up."); return; }
-    if (!confirm("De back-up vervangt alle huidige lokale projecten. Heb je zo nodig eerst een export gemaakt?")) return;
+    if (!validBackup(data)) { showSiteNotice("Dit is geen geldige Vecta Flows-back-up."); return; }
+    if (!await confirmSite("Back-up importeren?", "De back-up vervangt alle huidige lokale projecten. Maak zo nodig eerst een export.", "Vervangen", true)) return;
     const incoming = prepareProjects(data.projects);
     localStorage.setItem(storageKey, JSON.stringify(incoming));
     projects = incoming;
@@ -1124,6 +1175,8 @@ async function importBackup(file) {
     saveSettings();
     document.getElementById("demo-user").value = currentUser;
     loadWorkspaceState(data.workspaceState);
+    homeMode = true;
+    editingHome = false;
     saveWorkspaceState();
     activeView = "table";
     expandedTasks.clear();
@@ -1132,7 +1185,7 @@ async function importBackup(file) {
     document.getElementById("search").value = "";
     document.getElementById("deadline-filter").value = "all";
     render();
-  } catch { alert("Importeren is niet gelukt. Controleer het bestand en probeer opnieuw."); }
+  } catch { showSiteNotice("Importeren is niet gelukt. Controleer het bestand en probeer opnieuw."); }
 }
 
 // Nieuwe knoppen eenmalig verbinden.
@@ -1154,6 +1207,7 @@ function initFeatures() {
   user.value = currentUser;
   user.addEventListener("change", () => {
     currentUser = user.value;
+    editingHome = false;
     saveSettings();
     const detail = document.getElementById("task-dialog");
     if (detail.open) detail.close();
@@ -1208,6 +1262,258 @@ function initFeatures() {
     await importBackup(event.target.files[0]);
     event.target.value = "";
   });
+}
+
+// Home: een persoonlijke, herordenbare startpagina per lokale demo-gebruiker.
+const homeKey = "vecta-flows-home-v1";
+const homeWidgets = {
+  overview: { title: "Mijn dag in één oogopslag", icon: "◉", subtitle: "Openstaande taken die aan jou zijn toegewezen." },
+  tasks: { title: "Mijn taken", icon: "✓", subtitle: "Jouw openstaande taken, op urgentie gesorteerd." },
+  deadlines: { title: "Deadlines", icon: "◷", subtitle: "Jouw verlopen en komende deadlines binnen 7 dagen." },
+  projects: { title: "Mijn borden", icon: "▦", subtitle: "Alle borden die je mag bekijken." },
+  attention: { title: "Aandacht nodig", icon: "!", subtitle: "Geblokkeerde of verlopen taken op toegankelijke borden." },
+  favorites: { title: "Favorieten", icon: "☆", subtitle: "Je vastgezette borden, direct bereikbaar." },
+  mentions: { title: "Mijn meldingen", icon: "@", subtitle: "Laatste ongelezen vermeldingen." },
+  notes: { title: "Mijn notities", icon: "✎", subtitle: "Een persoonlijk kladblok, lokaal opgeslagen." },
+  status: { title: "Voortgang", icon: "◔", subtitle: "Status van jouw niet-gearchiveerde taken." }
+};
+const homeDefault = [
+  { id: "overview", wide: true }, { id: "tasks", wide: false },
+  { id: "deadlines", wide: false }, { id: "projects", wide: true },
+  { id: "mentions", wide: false }, { id: "notes", wide: false }
+];
+let homeMode = true;
+let editingHome = false;
+let dragHomeId = null;
+let homeSettings = {};
+try {
+  const data = JSON.parse(localStorage.getItem(homeKey));
+  if (data && typeof data === "object" && !Array.isArray(data)) homeSettings = data;
+} catch { /* Start met de standaard Home. */ }
+
+function homeConfig() {
+  let config = homeSettings[currentUser];
+  if (!config || typeof config !== "object" || Array.isArray(config)) config = {};
+  const raw = Array.isArray(config.widgets) ? config.widgets : homeDefault;
+  const seen = new Set();
+  config.widgets = raw.filter(item => item && Object.hasOwn(homeWidgets, item.id) && !seen.has(item.id) && seen.add(item.id))
+    .map(item => ({ id: item.id, wide: !!item.wide }));
+  config.favorites = Array.isArray(config.favorites) ? [...new Set(config.favorites.filter(id => typeof id === "string"))] : [];
+  config.notes = typeof config.notes === "string" ? config.notes.slice(0, 10000) : "";
+  homeSettings[currentUser] = config;
+  return config;
+}
+function saveHome() {
+  const indicator = document.getElementById("home-save-status");
+  try {
+    localStorage.setItem(homeKey, JSON.stringify(homeSettings));
+    if (indicator) indicator.textContent = "Indeling opgeslagen";
+    return true;
+  } catch {
+    if (indicator) indicator.textContent = "Opslaan niet gelukt; controleer browseropslag.";
+    return false;
+  }
+}
+function homeData() {
+  const accessible = projects.filter(canSeeProject);
+  const all = accessible.flatMap(project => project.tasks.filter(task => !task.archived).map(task => ({ project, task })));
+  const mine = all.filter(({ task }) => task.owner === currentUser);
+  const open = mine.filter(({ task }) => task.status !== "done");
+  function score({ task }) {
+    const d = deadlineInfo(task);
+    return [d.days === null ? 99999 : d.days, { urgent: 0, high: 1, normal: 2, low: 3 }[task.priority] ?? 4];
+  }
+  const sorted = rows => [...rows].sort((a,b) => score(a)[0]-score(b)[0] || score(a)[1]-score(b)[1] || a.task.name.localeCompare(b.task.name));
+  return { accessible, all, mine, open: sorted(open),
+    deadlines: sorted(open.filter(({task}) => task.date && deadlineInfo(task).days <= 7)),
+    attention: sorted(all.filter(({task}) => task.status !== "done" && (task.status === "blocked" || deadlineInfo(task).type === "overdue"))) };
+}
+function goHome() {
+  homeMode = true;
+  editingHome = false;
+  render();
+}
+function homeOpenBoard(project, task = null) {
+  if (!projects.includes(project) || !canSeeProject(project)) return;
+  homeMode = false;
+  editingHome = false;
+  activeWorkspaceId = project.workspaceId;
+  activeProjectId = project.id;
+  expandedWorkspaces.clear();
+  expandedWorkspaces.add(activeWorkspaceId);
+  resetWorkspaceFilters();
+  if (task?.archived) activeView = "archive";
+  render();
+  if (task) openTask(task.id);
+}
+function homeEmpty(parent, text) {
+  const box = element("div", "home-empty-state");
+  box.append(element("span", "home-empty-icon", "✓"), element("p", "", text));
+  parent.appendChild(box);
+}
+function homeTaskList(parent, rows, empty, max = 8) {
+  if (!rows.length) { homeEmpty(parent, empty); return; }
+  const list = element("div", "home-task-list");
+  rows.slice(0,max).forEach(({project,task}) => {
+    const button = actionButton("", () => homeOpenBoard(project, task), "home-task-row");
+    const info = element("span", "home-row-info");
+    info.append(element("strong", "", task.name), element("small", "", project.name + (task.owner ? " · " + task.owner : "")));
+    const date = deadlineInfo(task);
+    const chip = element("span", "home-deadline home-deadline-" + date.type, date.label);
+    button.append(info, chip, element("span", "home-disclosure", "›"));
+    list.appendChild(button);
+  });
+  parent.appendChild(list);
+  if (rows.length > max) parent.appendChild(element("small", "home-caption", "Toont " + max + " van " + rows.length + " taken. Open het betreffende bord voor de volledige lijst."));
+}
+function toggleHomeFavorite(project) {
+  const config = homeConfig();
+  const i = config.favorites.indexOf(project.id);
+  if (i >= 0) config.favorites.splice(i,1);
+  else config.favorites.push(project.id);
+  saveHome(); renderHome();
+}
+function homeBoardList(parent, boards, empty) {
+  if (!boards.length) { homeEmpty(parent, empty); return; }
+  const list = element("div", "home-board-list");
+  boards.forEach(project => {
+    const tasks = project.tasks.filter(task => !task.archived);
+    const done = tasks.filter(task => task.status === "done").length;
+    const percent = tasks.length ? Math.round(done / tasks.length * 100) : 0;
+    const item = element("div", "home-board-card");
+    const top = element("div", "home-board-heading");
+    const info = actionButton("", () => homeOpenBoard(project), "home-board-link");
+    info.append(element("strong", "", project.name), element("small", "", workspaceName(project.workspaceId)));
+    const favorite = homeConfig().favorites.includes(project.id);
+    const star = actionButton(favorite ? "★" : "☆", () => toggleHomeFavorite(project), "home-star" + (favorite ? " selected" : ""));
+    star.setAttribute("aria-label", (favorite ? "Verwijder favoriet " : "Maak favoriet ") + project.name);
+    star.setAttribute("aria-pressed", String(favorite));
+    top.append(info,star);
+    const progress = element("div", "home-progress"); const fill = element("span");
+    fill.style.width = percent + "%"; progress.appendChild(fill);
+    item.append(top,progress,element("small", "home-board-meta", done + " van " + tasks.length + " taken afgerond · " + percent + "%"));
+    list.appendChild(item);
+  });
+  parent.appendChild(list);
+}
+function fillHomeWidget(body, id, data, config) {
+  if (id === "overview") {
+    const metrics = [
+      ["Open taken", data.open.length, "◉", "neutral"],
+      ["Vervalt vandaag", data.open.filter(({task})=>deadlineInfo(task).type==="today").length, "◷", "amber"],
+      ["Te laat", data.open.filter(({task})=>deadlineInfo(task).type==="overdue").length, "!", "red"],
+      ["Afgerond", data.mine.filter(({task})=>task.status==="done").length, "✓", "green"]
+    ];
+    const grid=element("div","home-kpi-grid");
+    metrics.forEach(([label,n,icon,kind])=>{
+      const card=element("div","home-kpi home-kpi-"+kind);
+      card.append(element("span","home-kpi-icon",icon),element("strong","",String(n)),element("span","home-kpi-label",label)); grid.appendChild(card);
+    });
+    body.appendChild(grid);
+  } else if (id === "tasks") homeTaskList(body,data.open,"Alles bijgewerkt. Je hebt geen open taken.");
+  else if (id === "deadlines") homeTaskList(body,data.deadlines,"Geen deadlines in de komende 7 dagen.");
+  else if (id === "attention") homeTaskList(body,data.attention,"Geen geblokkeerde of verlopen taken.");
+  else if (id === "projects") homeBoardList(body,data.accessible,"Er zijn nog geen toegankelijke borden.");
+  else if (id === "favorites") homeBoardList(body,data.accessible.filter(p=>config.favorites.includes(p.id)),"Markeer een bord met de ster bij Mijn borden.");
+  else if (id === "notes") {
+    const area=element("textarea","home-note");
+    area.placeholder="Schrijf hier je ideeën, herinneringen of to-dolijst...";
+    area.maxLength=10000;
+    area.value=config.notes;
+    area.setAttribute("aria-label","Mijn persoonlijke notities");
+    area.addEventListener("input",()=>{config.notes=area.value;saveHome();});
+    body.appendChild(area);
+  } else if (id === "mentions") {
+    const unread=getNotifications().filter(n=>!readNotifications.includes(n.key));
+    if(!unread.length) homeEmpty(body,"Je hebt geen ongelezen vermeldingen.");
+    else unread.slice(0,6).forEach(n=>{
+      const button=actionButton("",()=>{
+        if (!readNotifications.includes(n.key)) readNotifications.push(n.key);
+        saveSettings();
+        if(n.subitem){expandSubitemPath(n.task,n.subitem.id);expandedSubComments.add(n.subitem.id);}
+        homeOpenBoard(n.project,n.task);
+      },"home-task-row");
+      const info=element("span","home-row-info");
+      info.append(element("strong","",n.comment.author+" heeft je getagd"),element("small","",n.project.name+" · "+n.task.name));
+      button.append(info,element("span","home-disclosure","›"));
+      body.appendChild(button);
+    });
+    body.appendChild(actionButton("Alle meldingen bekijken",()=>document.getElementById("notification-button").click(),"home-text-link"));
+  } else if (id === "status") {
+    const total=data.mine.length;
+    const counts=[
+      ["Afgerond",data.mine.filter(({task})=>task.status==="done").length,"#3d9164"],
+      ["In uitvoering",data.mine.filter(({task})=>task.status==="working"||task.status.startsWith("step-")).length,"#d4a343"],
+      ["Geblokkeerd",data.mine.filter(({task})=>task.status==="blocked").length,"#c66a64"],
+      ["Te doen",data.mine.filter(({task})=>!["done","working","blocked"].includes(task.status)&&!task.status.startsWith("step-")).length,"#b8c8bd"]
+    ];
+    const done=counts[0][1]; const pct=total?Math.round(done/total*100):0;
+    const block=element("div","home-status-layout"); const ring=element("div","home-donut");
+    let offset=0; const segments=counts.filter(x=>x[1]).map(([label,count,color])=>{const start=offset; offset+=count/total*100;return color+" "+start+"% "+offset+"%";});
+    ring.style.background=segments.length?"conic-gradient("+segments.join(",")+")":"#e7eee8";
+    ring.appendChild(element("strong","",pct+"%"));
+    const legend=element("div","home-legend");
+    counts.forEach(([label,count,color])=>{const row=element("div","home-legend-row");const dot=element("span","home-legend-dot");dot.style.background=color;row.append(dot,element("span","",label),element("strong","",String(count)));legend.appendChild(row);});
+    block.append(ring,legend);body.appendChild(block);
+  }
+}
+function updateHomeWidgets(mutator) {
+  const config=homeConfig(); mutator(config.widgets); saveHome(); renderHome();
+}
+function renderHome() {
+  const config=homeConfig(), data=homeData();
+  const grid=document.getElementById("home-grid");
+  const now=new Date();
+  const hour=now.getHours();
+  document.getElementById("home-greeting").textContent=(hour<12?"Goedemorgen":hour<18?"Goedemiddag":"Goedenavond")+", "+currentUser+".";
+  document.getElementById("home-date").textContent=now.toLocaleDateString("nl-NL",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+  document.getElementById("home-edit").textContent=editingHome?"✓ Klaar":"⚙ Home indelen";
+  document.getElementById("home-edit").setAttribute("aria-pressed",String(editingHome));
+  document.getElementById("home-edit-tools").hidden=!editingHome;
+  grid.classList.toggle("editing",editingHome);
+  grid.replaceChildren();
+  config.widgets.forEach((widget,index)=>{
+    const def=homeWidgets[widget.id];
+    const card=element("article","home-widget"+(widget.wide?" home-widget-wide":""));
+    card.dataset.widgetId=widget.id;
+    const header=element("div","home-widget-heading");
+    const label=element("div","home-widget-label");
+    label.append(element("span","home-widget-icon",def.icon),element("h3","",def.title));
+    header.appendChild(label);
+    if(editingHome){
+      const controls=element("div","home-widget-controls");
+      const handle=element("span","home-drag-handle","⠿");
+      handle.title="Sleep om te verplaatsen";handle.draggable=true;
+      handle.addEventListener("dragstart",e=>{dragHomeId=widget.id;e.dataTransfer.setData("text/plain",widget.id);e.dataTransfer.effectAllowed="move";});
+      handle.addEventListener("dragend",()=>{dragHomeId=null;grid.querySelectorAll(".home-drop-target").forEach(el=>el.classList.remove("home-drop-target"));});
+      card.addEventListener("dragover",e=>{if(dragHomeId && dragHomeId!==widget.id){e.preventDefault();e.dataTransfer.dropEffect="move";card.classList.add("home-drop-target");}});
+      card.addEventListener("dragleave",()=>card.classList.remove("home-drop-target"));
+      card.addEventListener("drop",e=>{e.preventDefault();card.classList.remove("home-drop-target");const id=dragHomeId;dragHomeId=null;if(!id||id===widget.id)return;updateHomeWidgets(items=>{const from=items.findIndex(i=>i.id===id);const to=items.findIndex(i=>i.id===widget.id);if(from<0||to<0)return;const [m]=items.splice(from,1);items.splice(to,0,m);});});
+      const up=actionButton("↑",()=>updateHomeWidgets(items=>{if(index>0)[items[index-1],items[index]]=[items[index],items[index-1]];}),"home-control");
+      const down=actionButton("↓",()=>updateHomeWidgets(items=>{if(index<items.length-1)[items[index+1],items[index]]=[items[index],items[index+1]];}),"home-control");
+      up.disabled=index===0;down.disabled=index===config.widgets.length-1;up.title="Naar boven";down.title="Naar beneden";
+      const size=actionButton(widget.wide?"½":"↔",()=>updateHomeWidgets(items=>{items[index].wide=!items[index].wide;}),"home-control");size.title=widget.wide?"Halve breedte":"Volledige breedte";
+      const hide=actionButton("×",()=>updateHomeWidgets(items=>items.splice(index,1)),"home-control home-control-hide");hide.title="Widget verbergen";
+      [up,down,size,hide].forEach(b=>b.setAttribute("aria-label",b.title));
+      controls.append(handle,up,down,size,hide);header.appendChild(controls);
+    }
+    const body=element("div","home-widget-body");body.appendChild(element("p","home-widget-subtitle",def.subtitle));
+    fillHomeWidget(body,widget.id,data,config);
+    card.append(header,body);grid.appendChild(card);
+  });
+  if(!config.widgets.length) homeEmpty(grid,"Geen widgets zichtbaar. Klik op Home indelen om je startpagina in te richten.");
+  const picker=document.getElementById("home-widget-picker"); picker.replaceChildren();
+  Object.entries(homeWidgets).filter(([id])=>!config.widgets.some(w=>w.id===id)).forEach(([id,def])=>{const opt=element("option","",def.title);opt.value=id;picker.appendChild(opt);});
+  const noOptions=!picker.children.length;picker.disabled=noOptions;document.getElementById("home-add-widget").disabled=noOptions;
+}
+function initHome() {
+  document.getElementById("home-nav").addEventListener("click",goHome);
+  document.getElementById("home-edit").addEventListener("click",()=>{editingHome=!editingHome;renderHome();});
+  document.getElementById("home-add-widget").addEventListener("click",()=>{
+    const id=document.getElementById("home-widget-picker").value;
+    if(Object.hasOwn(homeWidgets,id)&&!homeConfig().widgets.some(w=>w.id===id))updateHomeWidgets(items=>items.push({id,wide:false}));
+  });
+  document.getElementById("home-reset").addEventListener("click",()=>{homeConfig().widgets=homeDefault.map(w=>({...w}));saveHome();renderHome();});
 }
 
 // 1. De voorbeeldgegevens van onze projecten.
@@ -1279,7 +1585,7 @@ function saveProjects() {
     localStorage.setItem(storageKey, JSON.stringify(projects));
     return true;
   } catch (error) {
-    alert("Opslaan is niet gelukt. Maak een back-up en controleer de vrije browseropslag.");
+    showSiteNotice("Opslaan is niet gelukt. Maak een back-up en controleer de vrije browseropslag.");
     return false;
   }
 }
@@ -1292,73 +1598,76 @@ function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-// 3. De projectnavigatie tonen.
+// 3. Compacte projectnavigatie, met zoekveld en één uitgeklapte werkruimte.
+let sidebarQuery = "";
+function workspaceMenu(workspace) {
+  const dialog=siteDialog(workspace.name,"Beheer deze werkruimte.","▦");
+  const actions=element("div","workspace-menu-actions");
+  const run=fn=>()=>{dialog.close();fn();};
+  actions.append(
+    actionButton("Werkruimte openen",run(()=>switchWorkspace(workspace.id)),"workspace-menu-option"),
+    actionButton("Naam wijzigen",run(()=>renameWorkspace(workspace.id)),"workspace-menu-option"),
+    actionButton("Werkruimte verwijderen",run(()=>deleteWorkspace(workspace.id)),"workspace-menu-option workspace-menu-danger")
+  );
+  dialog.appendChild(actions);
+  const footer=element("div","delete-confirm-footer");footer.appendChild(actionButton("Sluiten",()=>dialog.close(),"small-button"));dialog.appendChild(footer);
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
+function newWorkspaceBoard(workspace) {
+  homeMode=false;editingHome=false;
+  activeWorkspaceId=workspace.id;expandedWorkspaces.clear();expandedWorkspaces.add(workspace.id);
+  ensureAccessibleProject();resetWorkspaceFilters();render();
+  document.getElementById("new-project").click();
+}
 function renderProjects() {
-  const list = document.getElementById("project-list");
+  const list=document.getElementById("project-list");
   list.replaceChildren();
-
-  workspaces.forEach(workspace => {
-    const visible = projects.filter(project => project.workspaceId === workspace.id && canSeeProject(project));
-    const active = workspace.id === activeWorkspaceId;
-    const isOpen = expandedWorkspaces.has(workspace.id);
-    // Gebruik de ingebouwde browserfunctie voor een echte uitklapbare boom.
-    const node = element("details", "workspace-node" + (active ? " active-workspace" : ""));
-    const row = element("summary", "workspace-tree-row");
-    row.style.cursor = "pointer";
-    row.style.listStyle = "none";
-    const chevron = element("span", "workspace-chevron", isOpen ? "▾" : "▸");
-    chevron.setAttribute("aria-hidden", "true");
-    const label = element("span", "workspace-name", workspace.name);
-    label.title = workspace.name;
-    row.append(chevron, label, element("span", "workspace-count", String(visible.length)));
-    node.appendChild(row);
-    node.open = isOpen;
-    node.addEventListener("toggle", () => {
-      if (!node.isConnected) return;
-      chevron.textContent = node.open ? "▾" : "▸";
-      const changed = node.open !== expandedWorkspaces.has(workspace.id);
-      if (!changed) return;
-      if (node.open) expandedWorkspaces.add(workspace.id);
-      else expandedWorkspaces.delete(workspace.id);
+  const query=sidebarQuery.trim().toLowerCase();
+  workspaces.forEach(workspace=>{
+    const all=projects.filter(project=>project.workspaceId===workspace.id&&canSeeProject(project));
+    const matchesWorkspace=workspace.name.toLowerCase().includes(query);
+    const visible=query&&!matchesWorkspace?all.filter(p=>p.name.toLowerCase().includes(query)):all;
+    if(query&&!matchesWorkspace&&!visible.length)return;
+    const active=workspace.id===activeWorkspaceId&&!homeMode;
+    const isOpen=!!query||expandedWorkspaces.has(workspace.id);
+    const shell=element("section","workspace-node-shell"+(active?" active-workspace":""));
+    const node=element("details","workspace-node");
+    const row=element("summary","workspace-tree-row");
+    const chevron=element("span","workspace-chevron",isOpen?"▾":"▸");chevron.setAttribute("aria-hidden","true");
+    const label=element("span","workspace-name",workspace.name);label.title=workspace.name;
+    row.append(chevron,label,element("span","workspace-count",String(all.length)));
+    node.appendChild(row);node.open=isOpen;
+    node.addEventListener("toggle",()=>{
+      if(!node.isConnected)return;
+      chevron.textContent=node.open?"▾":"▸";
+      if(query)return;
+      if(node.open){
+        expandedWorkspaces.clear();expandedWorkspaces.add(workspace.id);
+        list.querySelectorAll("details.workspace-node[open]").forEach(other=>{if(other!==node)other.open=false;});
+      }else expandedWorkspaces.delete(workspace.id);
       saveWorkspaceState();
     });
-    {
-      const children = element("div", "workspace-children");
-      if (active) {
-        const tools = element("div", "workspace-node-tools");
-        tools.append(actionButton("✎ Naam", renameWorkspace, "workspace-tool"),
-          actionButton("× Verwijder", deleteWorkspace, "workspace-tool workspace-danger"));
-        children.appendChild(tools);
-      } else {
-        children.appendChild(actionButton("↗ Werkruimte openen", () => switchWorkspace(workspace.id), "workspace-tool"));
-      }
-      if (!visible.length) children.appendChild(element("p", "workspace-no-projects", "Nog geen projecten"));
-      visible.forEach(project => {
-        const button = actionButton((project.visibility === "private" ? "🔒 " : "▦ ") + project.name, () => {
-          activeWorkspaceId = workspace.id;
-          activeProjectId = project.id;
-          expandedWorkspaces.add(workspace.id);
-          resetWorkspaceFilters();
-          render();
-        }, "project-button workspace-project");
-        if (active && project.id === activeProjectId) {
-          button.classList.add("active");
-          button.setAttribute("aria-current", "page");
-        }
-        children.appendChild(button);
-      });
-      children.appendChild(actionButton("+ Nieuw project", () => {
-        activeWorkspaceId = workspace.id;
-        expandedWorkspaces.add(workspace.id);
-        if (!getProject()) ensureAccessibleProject();
-        resetWorkspaceFilters();
-        render();
-        document.getElementById("new-project").click();
-      }, "workspace-add-project"));
-      node.appendChild(children);
-    }
-    list.appendChild(node);
+    const children=element("div","workspace-children");
+    if(!visible.length)children.appendChild(element("p","workspace-no-projects","Geen borden"));
+    visible.forEach(project=>{
+      const button=actionButton("",()=>{
+        homeMode=false;editingHome=false;activeWorkspaceId=workspace.id;activeProjectId=project.id;
+        expandedWorkspaces.clear();expandedWorkspaces.add(workspace.id);resetWorkspaceFilters();render();
+      },"project-button workspace-project");
+      button.title=project.name;
+      button.append(element("span","workspace-board-icon",project.visibility==="private"?"⌑":"▦"),element("span","workspace-board-name",project.name));
+      if(active&&project.id===activeProjectId){button.classList.add("active");button.setAttribute("aria-current","page");}
+      children.appendChild(button);
+    });
+    node.appendChild(children);
+    const tools=element("div","workspace-quick-tools");
+    const plus=actionButton("+",()=>newWorkspaceBoard(workspace),"workspace-quick-button");
+    plus.title="Nieuw bord in "+workspace.name;plus.setAttribute("aria-label",plus.title);
+    const menu=actionButton("⋯",()=>workspaceMenu(workspace),"workspace-quick-button");
+    menu.title="Opties voor "+workspace.name;menu.setAttribute("aria-label",menu.title);
+    tools.append(plus,menu);shell.append(node,tools);list.appendChild(shell);
   });
+  if(query&&!list.children.length)list.appendChild(element("p","workspace-no-projects","Geen passende borden"));
 }
 
 // 4. De voortgang uitrekenen.
@@ -1928,7 +2237,23 @@ function render() {
   renderProjects();
   saveWorkspaceState();
 
+  const homeNav = document.getElementById("home-nav");
+  homeNav.classList.toggle("active", homeMode);
+  if (homeMode) homeNav.setAttribute("aria-current","page");
+  else homeNav.removeAttribute("aria-current");
+  document.getElementById("home-page").hidden = !homeMode;
   const heading = document.getElementById("project-title");
+  if (homeMode) {
+    document.getElementById("workspace-location").textContent = "Home";
+    heading.textContent = "Home";
+    heading.hidden = true;
+    document.getElementById("project-subtitle").hidden = true;
+    ["workspace-empty","project-summary","project-board","project-tools"].forEach(id => document.getElementById(id).hidden = true);
+    renderHome();
+    renderNotifications();
+    return;
+  }
+  document.getElementById("project-subtitle").hidden = false;
   heading.textContent = getWorkspace().name;
   heading.hidden = false; // De werkruimte is de hoofdkop; het project staat in de zijbalk.
   document.getElementById("project-subtitle").textContent = project
@@ -1997,6 +2322,8 @@ document.getElementById("new-project-form").addEventListener("submit", event => 
   projects.push(project);
   if (!saveProjects()) { projects.pop(); return; }
   activeProjectId = project.id;
+  homeMode = false;
+  editingHome = false;
   document.getElementById("new-project-dialog").close();
   resetWorkspaceFilters();
   render();
@@ -2021,6 +2348,8 @@ if (originalProject && originalProject.name === "Managementdashboard") {
 
 // Start het dashboard.
 initFeatures();
+initHome();
+document.getElementById("sidebar-search").addEventListener("input",event=>{sidebarQuery=event.target.value;renderProjects();});
 render();
 
   } catch (error) {
@@ -2028,6 +2357,6 @@ render();
     const heading = document.getElementById("project-title");
     if (heading) { heading.hidden = false; heading.textContent = "Vecta Flows - opstartfout"; }
     const subtitle = document.getElementById("project-subtitle");
-    if (subtitle) subtitle.textContent = String(error.message || error);
+    if (subtitle) { subtitle.hidden = false; subtitle.textContent = String(error.message || error); }
   }
 })();
