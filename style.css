@@ -1315,3 +1315,71 @@ dialog::backdrop { background: rgba(12, 41, 28, .36); backdrop-filter: blur(2px)
 }
 .kanban-card .owner-select { background: #f9fbf8; border-color: #dce8dd; }
 .owner-select option:disabled { color: #8b948e; }
+
+/* Vecta Flows 1.5: uitklapbare werkruimteboom en geneste subtaken. */
+.workspace-tree-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 5px 10px 6px; border-bottom: 1px solid #2a5140; margin-bottom: 8px;
+}
+.workspace-tree-header .side-label { margin: 0; padding: 0; }
+.workspace-new-icon {
+  display: grid; place-items: center; border: 1px solid #42644e;
+  color: #d7ecdc; background: #204c38; border-radius: 6px;
+  font-size: 19px; line-height: 1; width: 25px; height: 25px; cursor: pointer;
+}
+.workspace-new-icon:hover { background: #366e4e; color: white; }
+.workspace-tree { display: grid; gap: 5px; }
+.workspace-node { border-radius: 8px; overflow: hidden; }
+.workspace-tree-row {
+  display: flex; align-items: center; gap: 4px; padding: 6px 5px;
+  min-height: 36px; border-radius: 7px; color: #cae0d0;
+}
+.workspace-tree-row:hover { background: #244e3a; }
+.active-workspace .workspace-tree-row { background: #27563e; color: #f0fff2; }
+.workspace-chevron, .workspace-name {
+  background: transparent; color: inherit; border: 0; cursor: pointer; font: inherit;
+}
+.workspace-chevron {
+  display: grid; place-items: center; width: 22px; min-width: 22px; height: 22px; border-radius: 5px;
+  font-size: 13px;
+}
+.workspace-chevron:hover { background: #3b6a4e; }
+.workspace-name {
+  text-align: left; min-width: 0; flex: 1; font-size: 12.5px; font-weight: 650;
+  white-space: normal; overflow-wrap: anywhere; padding: 4px 0;
+}
+.workspace-count {
+  color: #aac3af; font-size: 10px; min-width: 16px; text-align: center;
+  background: rgba(255,255,255,.07); border-radius: 5px; padding: 2px 3px;
+}
+.workspace-children {
+  display: grid; gap: 3px; margin: 5px 0 7px 15px; padding: 0 0 4px 10px;
+  border-left: 1px solid #426c4d; animation: workspace-open .18s ease-out;
+}
+@keyframes workspace-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+.workspace-node-tools { display: flex; gap: 5px; flex-wrap: wrap; padding: 0 0 4px; }
+.workspace-tool {
+  border: 1px solid transparent; background: transparent; border-radius: 5px;
+  color: #a7c7ae; font-size: 9px; font-weight: 550; padding: 4px 5px; cursor: pointer;
+}
+.workspace-tool:hover { color: white; background: #2a553f; }
+.workspace-danger:hover { color: #ffd1d1; background: #754c46; }
+.workspace-project.project-button { padding: 9px 8px; min-height: 34px; font-size: 12px; }
+.workspace-project.project-button.active { box-shadow: none; }
+.workspace-add-project {
+  background: transparent; color: #9fc5aa; text-align: left; border: 0;
+  border-radius: 6px; cursor: pointer; padding: 8px; font-size: 11px; font-weight: 600;
+}
+.workspace-add-project:hover { background: #295840; color: white; }
+.workspace-no-projects { font-size: 10px; color: #9db9a5; margin: 6px 0; padding: 4px 7px; }
+.nested-task-row .nested-task-title {
+  padding-left: calc(12px + var(--sub-depth, 1) * 13px);
+  display: flex; gap: 4px; min-width: 0; align-items: center;
+}
+.nested-task-title input { flex: 1; min-width: 0; }
+.nested-add-row .inline-task-form { padding-left: calc(12px + var(--sub-depth, 1) * 13px); }
+.nested-task-row .subitem-chevron { padding: 3px 4px; }
+.nested-details { margin: 6px 0 3px 6px; padding-left: 7px; border-left: 1px solid #d8e6d9; }
+.nested-details > summary { font-size: 10px; color: #527a5d; }
+.nested-details .subitem-block { background: #f7faf6; }
+@media(prefers-reduced-motion: reduce) { .workspace-children { animation: none; } }

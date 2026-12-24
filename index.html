@@ -15,20 +15,12 @@
       <div class="brand-name">FLOWS <span class="brand-dot"></span><small>PROJECT WORKSPACE</small></div>
     </div>
 
-    <div class="workspace-picker">
+    <div class="workspace-tree-header">
       <p class="side-label">WERKRUIMTES</p>
-      <label class="sr-only" for="workspace-select">Kies werkruimte</label>
-      <select id="workspace-select"></select>
-      <div class="workspace-actions">
-        <button id="new-workspace" class="new-project" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Werkruimte</span></button>
-        <button id="rename-workspace" class="new-project" type="button" aria-label="Werkruimte hernoemen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6zM14 5l5 5"/></svg></button>
-        <button id="delete-workspace" class="new-project danger-icon" type="button" aria-label="Werkruimte verwijderen" title="Werkruimte verwijderen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>
-      </div>
+      <button id="new-workspace" class="workspace-new-icon" type="button" aria-label="Nieuwe werkruimte" title="Nieuwe werkruimte">+</button>
     </div>
-
-    <p class="side-label">PROJECTEN <span id="workspace-project-count"></span></p>
-    <nav id="project-list" aria-label="Projecten"></nav>
-    <button id="new-project" class="new-project" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nieuw project</span></button>
+    <nav id="project-list" class="workspace-tree" aria-label="Werkruimtes en projecten"></nav>
+    <button id="new-project" type="button" hidden>Nieuw project</button>
     <div class="sidebar-footer">
       <button id="backup-export" class="new-project" type="button">↓ Back-up exporteren</button>
       <button id="backup-import" class="new-project" type="button">↑ Back-up importeren</button>
@@ -58,7 +50,7 @@
       <div class="header-tools">
         <div class="account-chip"><span class="account-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg></span><label class="demo-user">Demo-gebruiker<select id="demo-user"></select></label></div>
         <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span id="notification-count">0</span></button>
-        <span class="badge">VERSIE 1.4</span>
+        <span class="badge">VERSIE 1.5</span>
       </div>
     </header>
 
