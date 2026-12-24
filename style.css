@@ -1404,3 +1404,36 @@ dialog::backdrop { background: rgba(12, 41, 28, .36); backdrop-filter: blur(2px)
 @media (max-width: 650px) {
   .brand-mark { width: 134px; height: 61px; flex: 0 0 134px; }
 }
+
+/* Compacte bordkop en Vecta Flows bevestigingsvensters. */
+#project-title[hidden] { display: none !important; }
+.delete-confirm-dialog {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  border: 1px solid #e3ebe5; border-radius: 17px;
+  padding: 28px; background: #fff; color: #192f26;
+  box-shadow: 0 18px 70px rgba(13, 46, 31, .22);
+}
+.delete-confirm-dialog::backdrop {
+  background: rgba(12, 41, 28, .48); backdrop-filter: blur(3px);
+}
+.delete-confirm-icon {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  color: #a64d4b; background: #fff1ef; border-radius: 13px;
+  font-size: 24px; font-weight: 750; margin-bottom: 15px;
+}
+.delete-confirm-dialog h2 {
+  font-size: 22px; letter-spacing: -.5px; margin: 0 0 8px; color: #143427;
+}
+.delete-confirm-dialog p {
+  margin: 0 0 23px; color: #64766d; line-height: 1.6; overflow-wrap: anywhere;
+}
+.delete-confirm-footer {
+  display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap;
+}
+.delete-confirm-footer button { padding: 10px 15px; font-weight: 650; }
+.delete-confirm-button {
+  background: #ad4542; color: white; border: 1px solid #ad4542;
+  border-radius: 8px; cursor: pointer;
+}
+.delete-confirm-button:hover { background: #963b39; border-color: #963b39; }

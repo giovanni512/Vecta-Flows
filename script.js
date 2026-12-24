@@ -1,5 +1,4 @@
-/* Vecta Flows 1.5 - zelfstandig herstelscript.
-   Werkt met de eerder geleverde v1.5 index.html; behoudt de bestaande opslag. */
+/* Vecta Flows 1.5 - zelfstandig script, inclusief native bevestigingsvensters. */
 (function () {
   try {
 // Vecta Flows - groepen, kalender, taakdetails en demo-meldingen.
@@ -26,6 +25,38 @@ function actionButton(text, handler, className = "small-button") {
   button.type = "button";
   button.addEventListener("click", handler);
   return button;
+}
+
+// Eigen Vecta Flows-bevestiging, zonder browsermelding.
+function confirmDelete(title, message) {
+  return new Promise(resolve => {
+    const dialog = element("dialog", "delete-confirm-dialog");
+    dialog.setAttribute("aria-labelledby", "delete-confirm-title");
+    dialog.setAttribute("aria-describedby", "delete-confirm-message");
+    const icon = element("div", "delete-confirm-icon", "!");
+    icon.setAttribute("aria-hidden", "true");
+    const heading = element("h2", "", title);
+    heading.id = "delete-confirm-title";
+    const text = element("p", "", message);
+    text.id = "delete-confirm-message";
+    const footer = element("div", "delete-confirm-footer");
+    let confirmed = false;
+    const cancel = actionButton("Annuleren", () => dialog.close(), "small-button");
+    cancel.autofocus = true;
+    const accept = actionButton("Definitief verwijderen", () => {
+      confirmed = true;
+      dialog.close();
+    }, "delete-confirm-button");
+    footer.append(cancel, accept);
+    dialog.append(icon, heading, text, footer);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(confirmed);
+    }, { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
 }
 
 // Subitems kunnen zelf kinderen hebben. De oudste data wordt automatisch aangevuld.
@@ -73,9 +104,9 @@ function addSubitem(parent, rawName) {
   return true;
 }
 
-function removeNestedItem(parent, item) {
+async function removeNestedItem(parent, item) {
   const count = flattenSubitems(item).length;
-  if (!confirm("Subitem verwijderen? Ook de opmerkingen en " + count + " onderliggende subitems worden verwijderd.")) return false;
+  if (!await confirmDelete("Subitem verwijderen?", "‘" + item.name + "’ wordt definitief verwijderd, inclusief opmerkingen en " + count + " onderliggende subitems.")) return false;
   const previous = parent.subitems;
   parent.subitems = previous.filter(sub => sub.id !== item.id);
   if (!saveProjects()) { parent.subitems = previous; return false; }
@@ -483,14 +514,14 @@ function renameProject() {
 }
 
 // Verwijder bewust: eerst bevestigen, daarna persistent opslaan.
-function deleteProject() {
+async function deleteProject() {
   const project = getProject();
   if (!project || project.owner !== currentUser) return;
   const taskCount = project.tasks.length;
   const message = 'Project "' + project.name + '" verwijderen? ' +
     taskCount + ' taken, inclusief subitems, opmerkingen, archief en bestanden, worden definitief verwijderd. ' +
     'Maak zo nodig eerst een back-up.';
-  if (!confirm(message)) return;
+  if (!await confirmDelete("Project verwijderen?", message)) return;
   const previous = projects;
   projects = projects.filter(item => item.id !== project.id);
   if (!saveProjects()) {
@@ -507,7 +538,7 @@ function deleteProject() {
   render();
 }
 
-function deleteWorkspace() {
+async function deleteWorkspace() {
   const workspace = getWorkspace();
   // Controleer ook privéborden die niet zichtbaar zijn voor de demo-gebruiker.
   if (projects.some(project => project.workspaceId === workspace.id)) {
@@ -518,7 +549,7 @@ function deleteWorkspace() {
     alert("Vecta Flows heeft altijd minimaal één werkruimte nodig. Maak eerst een nieuwe werkruimte aan of wijzig de naam van deze.");
     return;
   }
-  if (!confirm('De lege werkruimte "' + workspace.name + '" definitief verwijderen?')) return;
+  if (!await confirmDelete("Werkruimte verwijderen?", "De lege werkruimte ‘" + workspace.name + "’ wordt definitief verwijderd.")) return;
   const previous = workspaceState();
   workspaces = workspaces.filter(item => item.id !== workspace.id);
   activeWorkspaceId = workspaces[0].id;
@@ -570,7 +601,7 @@ function renderWorkspaces() {
   });
   move.value = "";
   move.disabled = workspaces.length < 2;
-  document.getElementById("workspace-location").textContent = getWorkspace().name;
+  document.getElementById("workspace-location").textContent = "Werkruimte";
 }
 
 function initWorkspaces() {
@@ -765,8 +796,8 @@ function renderDetail() {
     }
     controls.appendChild(actionButton("Downloaden", () => downloadAttachment(file)));
     if (!task.archived) {
-      controls.appendChild(actionButton("Verwijderen", () => {
-        if (!confirm("Dit bestand verwijderen?")) return;
+      controls.appendChild(actionButton("Verwijderen", async () => {
+        if (!await confirmDelete("Bestand verwijderen?", "‘" + file.name + "’ wordt definitief verwijderd.")) return;
         const old = task.attachments;
         task.attachments = old.filter(item => item.id !== file.id);
         if (!saveProjects()) task.attachments = old;
@@ -1469,8 +1500,8 @@ function makeSubitems(task, locked = false, parent = task, depth = 0) {
     });
 
     row.append(name, status);
-    if (!locked) row.appendChild(actionButton("×", () => {
-      if (removeNestedItem(parent, item)) refreshSubtree(task);
+    if (!locked) row.appendChild(actionButton("×", async () => {
+      if (await removeNestedItem(parent, item)) refreshSubtree(task);
     }, "delete"));
     block.append(row, makeSubComments(task, item, locked));
     if (item.subitems?.length || (!locked && depth + 1 < maxSubitemDepth)) {
@@ -1525,12 +1556,14 @@ function makeActions(task) {
     remove.className = "delete";
     remove.textContent = "×";
     remove.setAttribute("aria-label", "Definitief verwijderen");
-    remove.addEventListener("click", () => {
-      if (!confirm("Taak definitief verwijderen, inclusief subitems?")) return;
+    remove.addEventListener("click", async () => {
       const project = getProject();
-      project.tasks = project.tasks.filter(item => item.id !== task.id);
+      if (!project || !task.archived) return;
+      if (!await confirmDelete("Taak verwijderen?", "‘" + task.name + "’ wordt definitief verwijderd, inclusief subitems, opmerkingen en bestanden. Dit kan niet worden teruggedraaid.")) return;
+      const previous = project.tasks;
+      project.tasks = previous.filter(item => item.id !== task.id);
+      if (!saveProjects()) { project.tasks = previous; return; }
       expandedTasks.delete(task.id);
-      saveProjects();
       render();
     });
     actions.appendChild(remove);
@@ -1698,8 +1731,8 @@ function renderSubRows(task, parent = task, depth = 1) {
     addCell(row, element("span", "muted", "–"));
     addCell(row, actionButton("💬 " + item.comments.length, () => openSubitem(task, item), "counter-button"));
     if (!task.archived) {
-      addCell(row, actionButton("×", () => {
-        if (removeNestedItem(parent, item)) { renderTasks(); renderNotifications(); }
+      addCell(row, actionButton("×", async () => {
+        if (await removeNestedItem(parent, item)) { renderTasks(); renderNotifications(); }
       }, "delete"));
     } else addCell(row, element("span"));
     rows.push(row);
@@ -1895,7 +1928,9 @@ function render() {
   renderProjects();
   saveWorkspaceState();
 
-  document.getElementById("project-title").textContent = project ? project.name : getWorkspace().name;
+  const heading = document.getElementById("project-title");
+  heading.textContent = getWorkspace().name;
+  heading.hidden = false; // De werkruimte is de hoofdkop; het project staat in de zijbalk.
   document.getElementById("project-subtitle").textContent = project
     ? "Alle taken, deadlines en voortgang op één plek."
     : "Hier beheer je de projecten in deze werkruimte.";
@@ -1991,7 +2026,7 @@ render();
   } catch (error) {
     console.error("Vecta Flows kon niet starten:", error);
     const heading = document.getElementById("project-title");
-    if (heading) heading.textContent = "Vecta Flows - opstartfout";
+    if (heading) { heading.hidden = false; heading.textContent = "Vecta Flows - opstartfout"; }
     const subtitle = document.getElementById("project-subtitle");
     if (subtitle) subtitle.textContent = String(error.message || error);
   }
