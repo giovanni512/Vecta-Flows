@@ -147,8 +147,10 @@ project.members = Array.isArray(project.members) ?
 [...new Set(project.members.filter(name => demoUsers.includes(name) && name !== project.owner))] : [];
 if (!project.stepLabels || typeof project.stepLabels !== "object") project.stepLabels = {};
 if (!project.columnLabels || typeof project.columnLabels !== "object") project.columnLabels = {};
+normalizeProjectCollaboration(project);
 project.tasks.forEach(task => {
 if (!project.groups.includes(task.group)) task.group = project.groups[0];
+normalizeTaskOwners(task);
 if (typeof task.description !== "string") task.description = "";
 if (!Array.isArray(task.comments)) task.comments = [];
 if (!Array.isArray(task.attachments)) task.attachments = [];
@@ -181,7 +183,7 @@ showSiteNotice("Deze groep bestaat al.");
 return;
 }
 project.groups.push(name);
-saveProjects();
+if(!saveProjects()){project.groups.pop();return;}
 render();
 document.getElementById("task-group").value = name;
 }
@@ -193,9 +195,13 @@ if (project.groups.some(name => name.toLowerCase() === next.toLowerCase())) {
 showSiteNotice("Deze groepsnaam bestaat al.");
 return;
 }
-project.groups = project.groups.map(name => name === group ? next : name);
-project.tasks.forEach(task => { if (task.group === group) task.group = next; });
-saveProjects();
+const previous=project.groups;const beforeOwners=project.groupOwners;
+project.groups=previous.map(name=>name===group?next:name);
+project.groupOwners=Object.assign(Object.create(null),beforeOwners);
+if(Object.hasOwn(project.groupOwners,group)){project.groupOwners[next]=project.groupOwners[group];delete project.groupOwners[group];}
+const moved=project.tasks.filter(t=>t.group===group);moved.forEach(t=>{t.group=next;});
+if(!saveProjects()){project.groups=previous;project.groupOwners=beforeOwners;moved.forEach(t=>{t.group=group;});return;}
+collapsedGroups.delete(project.id+"|"+group);
 render();
 }
 const tableColumns = [
@@ -216,7 +222,7 @@ function createGroupTaskRow(group, color) {
 const row = element("tr", "inline-add-row");
 row.style.setProperty("--group-color", color);
 const cell = element("td");
-cell.colSpan = tableColumns.length;
+cell.colSpan = boardColumnCount();
 const form = element("form", "inline-task-form");
 const input = element("input");
 input.placeholder = "+ Voeg taak toe aan " + group;
@@ -244,11 +250,16 @@ if (!members.length && (document.getElementById("search").value.trim() || premiu
 const color = groupColors[index % groupColors.length];
 const key = project.id + "|" + group;
 const collapsed = collapsedGroups.has(key);
-const headingRow = element("tr", "group-heading");
+const headingRow = element("tr", "group-heading");headingRow.dataset.groupName=group;
 headingRow.style.setProperty("--group-color", color);
 const cell = element("td");
-cell.colSpan = tableColumns.length;
+cell.colSpan = boardColumnCount();
 const header = element("div", "group-title");
+if(activeView!=="archive"){
+const desc={kind:"group",projectId:project.id,id:group};
+header.appendChild(flowGrip(desc,"Groep "+group));
+flowDropTarget(headingRow,desc);
+}
 const toggle = actionButton(collapsed ? "▸" : "▾", () => {
 if (collapsedGroups.has(key)) collapsedGroups.delete(key);
 else collapsedGroups.add(key);
@@ -261,17 +272,23 @@ label.title = "Klik om de groep te hernoemen";
 const subCount = members.reduce((sum, task) => sum + flattenSubitems(task).length, 0);
 header.append(toggle, label, element("span", "group-count",
 members.length + " taken · " + subCount + " subitems"));
+if(activeView!=="archive"){
+header.appendChild(makeGroupPeople(project,group));
+const gear=actionButton("⋯",()=>openGroupSettings(project,group),"group-settings-button");
+gear.title="Groepsopties";gear.setAttribute("aria-label","Opties voor groep "+group);header.appendChild(gear);
+}
 cell.appendChild(header);
 headingRow.appendChild(cell);
 list.appendChild(headingRow);
 if (collapsed) return;
 const columns = element("tr", "group-columns");
 columns.style.setProperty("--group-color", color);
-tableColumns.forEach(([key, title]) => {
+visibleBoardColumns().forEach(([key, title]) => {
 const col = element("th");
 col.scope = "col";
 const text = project.columnLabels[key] || title;
 if (text && activeView !== "archive") {
+if(!["task","actions"].includes(key)){const desc={kind:"column",projectId:project.id,id:key};col.appendChild(flowGrip(desc,title,true));flowDropTarget(col,desc,true);}
 const button = actionButton(text, () => renameColumn(key, title), "column-name");
 button.title = "Klik om kolomtitel te wijzigen";
 col.appendChild(button);
@@ -282,6 +299,7 @@ list.appendChild(columns);
 members.forEach(task => {
 const rows = addRow(task);
 (Array.isArray(rows) ? rows : [rows]).forEach(row => {
+if(row.children.length===8){const cells=Array.from(row.children);row.replaceChildren(...visibleBoardColumns().map(([key])=>cells[tableColumns.findIndex(([k])=>k===key)]));}
 row.style.setProperty("--group-color", color);
 list.appendChild(row);
 });
@@ -289,17 +307,17 @@ list.appendChild(row);
 if (activeView !== "archive") list.appendChild(createGroupTaskRow(group, color));
 const gap = element("tr", "group-gap");
 const gapCell = element("td");
-gapCell.colSpan = tableColumns.length;
+gapCell.colSpan = boardColumnCount();
 gap.appendChild(gapCell);
 list.appendChild(gap);
 });
 if (!tasks.length && (premiumHasFilters() || document.getElementById("search").value.trim())) {
-const r=element("tr");const td=element("td","premium-no-matches","Geen taken gevonden met deze filters.");td.colSpan=tableColumns.length;r.appendChild(td);list.appendChild(r);
+const r=element("tr");const td=element("td","premium-no-matches","Geen taken gevonden met deze filters.");td.colSpan=boardColumnCount();r.appendChild(td);list.appendChild(r);
 }
 if (activeView !== "archive") {
 const row = element("tr", "new-group-row");
 const cell = element("td");
-cell.colSpan = tableColumns.length;
+cell.colSpan = boardColumnCount();
 cell.appendChild(actionButton("+ Nieuwe groep", addGroup, "new-group-inline"));
 row.appendChild(cell);
 list.appendChild(row);
@@ -445,6 +463,7 @@ function workspaceName(id){return workspaces.find(w=>w.id===id&&canSeeWorkspace(
 function resetWorkspaceFilters() {
 activeView = "table";
 resetPremiumFilters();
+closeBoardFilters();
 document.getElementById("search").value = "";
 document.getElementById("deadline-filter").value = "all";
 }
@@ -459,6 +478,7 @@ document.getElementById("workspace-project-search").value = "";
 activeWorkspaceId = id;
 expandedWorkspaces.clear();
 expandedWorkspaces.add(id);
+expandNavWorkspace(id);
 activeProjectId = projects.find(project => project.workspaceId === id && canSeeProject(project))?.id || null;
 resetWorkspaceFilters();
 render();
@@ -615,18 +635,8 @@ project.stepLabels[id] = next.slice(0, 60);
 saveProjects();
 render();
 }
-async function addStep() {
-const input = await promptSite("Hoe heet de nieuwe processtap? Bijvoorbeeld 'Wacht op controle'.");
-const label = input?.trim();
-if (!label) return;
-const project = getProject();
-if (stepOptions(project).some(([, name]) => name.toLowerCase() === label.toLowerCase())) {
-showSiteNotice("Deze stap bestaat al.");
-return;
-}
-project.steps.push({ id: "step-" + newId(), label: label.slice(0, 60) });
-saveProjects();
-render();
+function addStep() {
+openStepManager(getProject());
 }
 function stepClass(value) {
 return ["todo", "working", "done", "blocked"].includes(value) ? value : "custom-step";
@@ -721,7 +731,7 @@ render();
 });
 label.appendChild(groups);
 info.appendChild(label);
-const ownerLabel = element("label", "", "Verantwoordelijke");
+const ownerLabel = element("label", "", "Verantwoordelijken");
 const ownerSelect = makeOwnerSelect(task);
 ownerSelect.addEventListener("change", renderTasks);
 ownerLabel.appendChild(ownerSelect);
@@ -792,25 +802,9 @@ const message = element("textarea");
 message.placeholder = "Typ een update of @naam...";
 message.required = true;
 message.maxLength = 4000;
-const mentionSelect = element("select");
-const option = element("option", "", "Iemand taggen...");
-option.value = "";
-mentionSelect.appendChild(option);
-demoUsers.filter(user => user !== currentUser && canAccessProjectAs(project, user)).forEach(user => {
-const next = element("option", "", "@" + user);
-next.value = user;
-mentionSelect.appendChild(next);
-});
-mentionSelect.addEventListener("change", () => {
-if (!mentionSelect.value) return;
-message.value += (message.value && !message.value.endsWith(" ") ? " " : "") +
-"@" + mentionSelect.value + " ";
-mentionSelect.value = "";
-message.focus();
-});
 const submit = element("button", "primary", "Opmerking plaatsen");
 submit.type = "submit";
-form.append(element("p", "muted", "Plaatsen als " + currentUser + (workspaceForProject(project)?.visibility === "private" ? " · Privéwerkruimte (demo)" : "")), message, mentionSelect, submit);
+form.append(element("p", "muted", "Plaatsen als " + currentUser + (workspaceForProject(project)?.visibility === "private" ? " · Privéwerkruimte (demo)" : "")), mentionComposer(message,project), submit);
 form.addEventListener("submit", event => {
 event.preventDefault();
 const text = message.value.trim();
@@ -926,7 +920,7 @@ input.required = true;
 input.maxLength = 4000;
 const submit = element("button", "small-button", "Plaatsen");
 submit.type = "submit";
-form.append(input, submit);
+form.append(mentionComposer(input,findTask(task.id)?.project), submit);
 form.addEventListener("submit", event => {
 event.preventDefault();
 const text = input.value.trim();
@@ -989,6 +983,7 @@ editingHome = false;
 activeWorkspaceId = project.workspaceId;
 expandedWorkspaces.clear();
 expandedWorkspaces.add(activeWorkspaceId);
+expandNavWorkspace(activeWorkspaceId);
 activeProjectId = project.id;
 workspaceOpenProjectId = project.id;
 workspaceProjectQuery = "";
@@ -1033,7 +1028,7 @@ project && unique(project.id) && str(project.name) &&
 Array.isArray(project.groups) && project.groups.length > 0 && project.groups.every(str) &&
 (project.steps === undefined || (Array.isArray(project.steps) && project.steps.every(step => step && str(step.id) && str(step.label) && step.id.startsWith("step-")))) &&
 Array.isArray(project.tasks) && project.tasks.every(task =>
-task && unique(task.id) && str(task.name) && str(task.owner) &&
+task && unique(task.id) && str(task.name) && str(task.owner) && (task.owners===undefined || (Array.isArray(task.owners)&&task.owners.every(str))) &&
 (["todo", "working", "done", "blocked"].includes(task.status) || (project.steps || []).some(step => step.id === task.status)) &&
 ["low", "normal", "high", "urgent"].includes(task.priority) &&
 str(task.date) && Array.isArray(task.subitems) &&
@@ -1097,6 +1092,7 @@ user.appendChild(option);
 });
 user.value = currentUser;
 user.addEventListener("change", () => {
+flowClearDrag();clearTimeout(flowToastTimer);flowUndo=null;document.getElementById("flow-toast").hidden=true;
 currentUser = user.value;
 premiumWorkScope="mine";premiumWorkFilter="open";premiumWorkQuery="";
 document.getElementById("global-search-input").value="";
@@ -1154,284 +1150,7 @@ await importBackup(event.target.files[0]);
 event.target.value = "";
 });
 }
-const homeKey = "vecta-flows-home-v1";
-const homeWidgets = {
-overview: { title: "Mijn dag in één oogopslag", icon: "◉", subtitle: "Openstaande taken die aan jou zijn toegewezen." },
-tasks: { title: "Mijn taken", icon: "✓", subtitle: "Jouw openstaande taken, op urgentie gesorteerd." },
-deadlines: { title: "Deadlines", icon: "◷", subtitle: "Jouw verlopen en komende deadlines binnen 7 dagen." },
-projects: { title: "Mijn borden", icon: "▦", subtitle: "Alle borden die je mag bekijken." },
-attention: { title: "Aandacht nodig", icon: "!", subtitle: "Geblokkeerde of verlopen taken op toegankelijke borden." },
-favorites: { title: "Favorieten", icon: "☆", subtitle: "Je vastgezette borden, direct bereikbaar." },
-mentions: { title: "Mijn meldingen", icon: "@", subtitle: "Laatste ongelezen vermeldingen." },
-notes: { title: "Mijn notities", icon: "✎", subtitle: "Een persoonlijk kladblok, lokaal opgeslagen." },
-status: { title: "Voortgang", icon: "◔", subtitle: "Status van jouw niet-gearchiveerde taken." }
-};
-const homeDefault = [
-{ id: "overview", wide: true }, { id: "tasks", wide: false },
-{ id: "deadlines", wide: false }, { id: "projects", wide: true },
-{ id: "mentions", wide: false }, { id: "notes", wide: false }
-];
-let homeMode = true;
-let editingHome = false;
-let dragHomeId = null;
-let homeSettings = {};
-try {
-const data = JSON.parse(localStorage.getItem(homeKey));
-if (data && typeof data === "object" && !Array.isArray(data)) homeSettings = data;
-} catch {  }
-function homeConfig() {
-let config = homeSettings[currentUser];
-if (!config || typeof config !== "object" || Array.isArray(config)) config = {};
-const raw = Array.isArray(config.widgets) ? config.widgets : homeDefault;
-const seen = new Set();
-config.widgets = raw.filter(item => item && Object.hasOwn(homeWidgets, item.id) && !seen.has(item.id) && seen.add(item.id))
-.map(item => ({ id: item.id, wide: !!item.wide }));
-config.favorites = Array.isArray(config.favorites) ? [...new Set(config.favorites.filter(id => typeof id === "string"))] : [];
-config.notes = typeof config.notes === "string" ? config.notes.slice(0, 10000) : "";
-homeSettings[currentUser] = config;
-return config;
-}
-function saveHome() {
-const indicator = document.getElementById("home-save-status");
-try {
-localStorage.setItem(homeKey, JSON.stringify(homeSettings));
-if (indicator) indicator.textContent = "Indeling opgeslagen";
-return true;
-} catch {
-if (indicator) indicator.textContent = "Opslaan niet gelukt; controleer browseropslag.";
-return false;
-}
-}
-function homeData() {
-const accessible = projects.filter(canSeeProject);
-const all = accessible.flatMap(project => project.tasks.filter(task => !task.archived).map(task => ({ project, task })));
-const mine = all.filter(({ task }) => task.owner === currentUser);
-const open = mine.filter(({ task }) => task.status !== "done");
-function score({ task }) {
-const d = deadlineInfo(task);
-return [d.days === null ? 99999 : d.days, { urgent: 0, high: 1, normal: 2, low: 3 }[task.priority] ?? 4];
-}
-const sorted = rows => [...rows].sort((a,b) => score(a)[0]-score(b)[0] || score(a)[1]-score(b)[1] || a.task.name.localeCompare(b.task.name));
-return { accessible, all, mine, open: sorted(open),
-deadlines: sorted(open.filter(({task}) => task.date && deadlineInfo(task).days <= 7)),
-attention: sorted(all.filter(({task}) => task.status !== "done" && (task.status === "blocked" || deadlineInfo(task).type === "overdue"))) };
-}
-function goHome() {
-premiumMode = null;
-homeMode = true;
-editingHome = false;
-render();
-}
-function homeOpenBoard(project, task = null) {
-if (!projects.includes(project) || !canSeeProject(project)) return;
-premiumMode = null;
-homeMode = false;
-editingHome = false;
-activeWorkspaceId = project.workspaceId;
-activeProjectId = project.id;
-workspaceOpenProjectId = project.id;
-workspaceProjectQuery = "";
-document.getElementById("workspace-project-search").value = "";
-expandedWorkspaces.clear();
-expandedWorkspaces.add(activeWorkspaceId);
-resetWorkspaceFilters();
-if (task?.archived) activeView = "archive";
-render();
-if (task) openTask(task.id);
-}
-function homeEmpty(parent, text) {
-const box = element("div", "home-empty-state");
-box.append(element("span", "home-empty-icon", "✓"), element("p", "", text));
-parent.appendChild(box);
-}
-function homeTaskList(parent, rows, empty, max = 8) {
-if (!rows.length) { homeEmpty(parent, empty); return; }
-const list = element("div", "home-task-list");
-rows.slice(0,max).forEach(({project,task}) => {
-const button = actionButton("", () => homeOpenBoard(project, task), "home-task-row");
-const info = element("span", "home-row-info");
-info.append(element("strong", "", task.name), element("small", "", project.name + (task.owner ? " · " + task.owner : "")));
-const date = deadlineInfo(task);
-const chip = element("span", "home-deadline home-deadline-" + date.type, date.label);
-button.append(info, chip, element("span", "home-disclosure", "›"));
-list.appendChild(button);
-});
-parent.appendChild(list);
-if (rows.length > max) parent.appendChild(element("small", "home-caption", "Toont " + max + " van " + rows.length + " taken. Open het betreffende bord voor de volledige lijst."));
-}
-function toggleHomeFavorite(project) {
-const config = homeConfig();
-const i = config.favorites.indexOf(project.id);
-if (i >= 0) config.favorites.splice(i,1);
-else config.favorites.push(project.id);
-saveHome(); renderHome();
-}
-function homeBoardList(parent, boards, empty) {
-if (!boards.length) { homeEmpty(parent, empty); return; }
-const list = element("div", "home-board-list");
-boards.forEach(project => {
-const tasks = project.tasks.filter(task => !task.archived);
-const done = tasks.filter(task => task.status === "done").length;
-const percent = tasks.length ? Math.round(done / tasks.length * 100) : 0;
-const item = element("div", "home-board-card");
-const top = element("div", "home-board-heading");
-const info = actionButton("", () => homeOpenBoard(project), "home-board-link");
-info.append(element("strong", "", project.name), element("small", "", workspaceName(project.workspaceId)));
-const favorite = homeConfig().favorites.includes(project.id);
-const star = actionButton(favorite ? "★" : "☆", () => toggleHomeFavorite(project), "home-star" + (favorite ? " selected" : ""));
-star.setAttribute("aria-label", (favorite ? "Verwijder favoriet " : "Maak favoriet ") + project.name);
-star.setAttribute("aria-pressed", String(favorite));
-top.append(info,star);
-const progress = element("div", "home-progress"); const fill = element("span");
-fill.style.width = percent + "%"; progress.appendChild(fill);
-item.append(top,progress,element("small", "home-board-meta", done + " van " + tasks.length + " taken afgerond · " + percent + "%"));
-list.appendChild(item);
-});
-parent.appendChild(list);
-}
-function fillHomeWidget(body, id, data, config) {
-if (id === "overview") {
-const metrics = [
-["Open taken", data.open.length, "◉", "neutral"],
-["Vervalt vandaag", data.open.filter(({task})=>deadlineInfo(task).type==="today").length, "◷", "amber"],
-["Te laat", data.open.filter(({task})=>deadlineInfo(task).type==="overdue").length, "!", "red"],
-["Afgerond", data.mine.filter(({task})=>task.status==="done").length, "✓", "green"]
-];
-const grid=element("div","home-kpi-grid");
-metrics.forEach(([label,n,icon,kind])=>{
-const card=element("div","home-kpi home-kpi-"+kind);
-card.append(element("span","home-kpi-icon",icon),element("strong","",String(n)),element("span","home-kpi-label",label)); grid.appendChild(card);
-});
-body.appendChild(grid);
-} else if (id === "tasks") homeTaskList(body,data.open,"Alles bijgewerkt. Je hebt geen open taken.");
-else if (id === "deadlines") homeTaskList(body,data.deadlines,"Geen deadlines in de komende 7 dagen.");
-else if (id === "attention") homeTaskList(body,data.attention,"Geen geblokkeerde of verlopen taken.");
-else if (id === "projects") homeBoardList(body,data.accessible,"Er zijn nog geen toegankelijke borden.");
-else if (id === "favorites") homeBoardList(body,data.accessible.filter(p=>config.favorites.includes(p.id)),"Markeer een bord met de ster bij Mijn borden.");
-else if (id === "notes") {
-const area=element("textarea","home-note");
-area.placeholder="Schrijf hier je ideeën, herinneringen of to-dolijst...";
-area.maxLength=10000;
-area.value=config.notes;
-area.setAttribute("aria-label","Mijn persoonlijke notities");
-area.addEventListener("input",()=>{config.notes=area.value;saveHome();});
-body.appendChild(area);
-} else if (id === "mentions") {
-const unread=getNotifications().filter(n=>!readNotifications.includes(n.key));
-if(!unread.length) homeEmpty(body,"Je hebt geen ongelezen vermeldingen.");
-else unread.slice(0,6).forEach(n=>{
-const button=actionButton("",()=>{
-if (!readNotifications.includes(n.key)) readNotifications.push(n.key);
-saveSettings();
-if(n.subitem){expandSubitemPath(n.task,n.subitem.id);expandedSubComments.add(n.subitem.id);}
-homeOpenBoard(n.project,n.task);
-},"home-task-row");
-const info=element("span","home-row-info");
-info.append(element("strong","",n.comment.author+" heeft je getagd"),element("small","",n.project.name+" · "+n.task.name));
-button.append(info,element("span","home-disclosure","›"));
-body.appendChild(button);
-});
-body.appendChild(actionButton("Alle meldingen bekijken",()=>document.getElementById("notification-button").click(),"home-text-link"));
-} else if (id === "status") {
-const total=data.mine.length;
-const counts=[
-["Afgerond",data.mine.filter(({task})=>task.status==="done").length,"#3d9164"],
-["In uitvoering",data.mine.filter(({task})=>task.status==="working"||task.status.startsWith("step-")).length,"#d4a343"],
-["Geblokkeerd",data.mine.filter(({task})=>task.status==="blocked").length,"#c66a64"],
-["Te doen",data.mine.filter(({task})=>!["done","working","blocked"].includes(task.status)&&!task.status.startsWith("step-")).length,"#b8c8bd"]
-];
-const done=counts[0][1]; const pct=total?Math.round(done/total*100):0;
-const block=element("div","home-status-layout"); const ring=element("div","home-donut");
-let offset=0; const segments=counts.filter(x=>x[1]).map(([label,count,color])=>{const start=offset; offset+=count/total*100;return color+" "+start+"% "+offset+"%";});
-ring.style.background=segments.length?"conic-gradient("+segments.join(",")+")":"#e7eee8";
-ring.appendChild(element("strong","",pct+"%"));
-const legend=element("div","home-legend");
-counts.forEach(([label,count,color])=>{const row=element("div","home-legend-row");const dot=element("span","home-legend-dot");dot.style.background=color;row.append(dot,element("span","",label),element("strong","",String(count)));legend.appendChild(row);});
-block.append(ring,legend);body.appendChild(block);
-}
-}
-function updateHomeWidgets(mutator) {
-const config=homeConfig(); mutator(config.widgets); saveHome(); renderHome();
-}
-function renderHome() {
-const config=homeConfig(), data=homeData();
-const grid=document.getElementById("home-grid");
-const now=new Date();
-const hour=now.getHours();
-document.getElementById("home-greeting").textContent=(hour<12?"Goedemorgen":hour<18?"Goedemiddag":"Goedenavond")+", "+currentUser+".";
-document.getElementById("home-date").textContent=now.toLocaleDateString("nl-NL",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
-document.getElementById("home-edit").textContent=editingHome?"✓ Klaar":"⚙ Home indelen";
-document.getElementById("home-edit").setAttribute("aria-pressed",String(editingHome));
-document.getElementById("home-edit-tools").hidden=!editingHome;
-grid.classList.toggle("editing",editingHome);
-grid.replaceChildren();
-config.widgets.forEach((widget,index)=>{
-const def=homeWidgets[widget.id];
-const card=element("article","home-widget"+(widget.wide?" home-widget-wide":""));
-card.dataset.widgetId=widget.id;
-const header=element("div","home-widget-heading");
-const label=element("div","home-widget-label");
-label.append(element("span","home-widget-icon",def.icon),element("h3","",def.title));
-header.appendChild(label);
-if(editingHome){
-const controls=element("div","home-widget-controls");
-const handle=element("span","home-drag-handle","⠿");
-handle.title="Sleep om te verplaatsen";handle.draggable=true;
-handle.addEventListener("dragstart",e=>{dragHomeId=widget.id;e.dataTransfer.setData("text/plain",widget.id);e.dataTransfer.effectAllowed="move";});
-handle.addEventListener("dragend",()=>{dragHomeId=null;grid.querySelectorAll(".home-drop-target").forEach(el=>el.classList.remove("home-drop-target"));});
-card.addEventListener("dragover",e=>{if(dragHomeId && dragHomeId!==widget.id){e.preventDefault();e.dataTransfer.dropEffect="move";card.classList.add("home-drop-target");}});
-card.addEventListener("dragleave",()=>card.classList.remove("home-drop-target"));
-card.addEventListener("drop",e=>{e.preventDefault();card.classList.remove("home-drop-target");const id=dragHomeId;dragHomeId=null;if(!id||id===widget.id)return;updateHomeWidgets(items=>{const from=items.findIndex(i=>i.id===id);const to=items.findIndex(i=>i.id===widget.id);if(from<0||to<0)return;const [m]=items.splice(from,1);items.splice(to,0,m);});});
-const up=actionButton("↑",()=>updateHomeWidgets(items=>{if(index>0)[items[index-1],items[index]]=[items[index],items[index-1]];}),"home-control");
-const down=actionButton("↓",()=>updateHomeWidgets(items=>{if(index<items.length-1)[items[index+1],items[index]]=[items[index],items[index+1]];}),"home-control");
-up.disabled=index===0;down.disabled=index===config.widgets.length-1;up.title="Naar boven";down.title="Naar beneden";
-const size=actionButton(widget.wide?"½":"↔",()=>updateHomeWidgets(items=>{items[index].wide=!items[index].wide;}),"home-control");size.title=widget.wide?"Halve breedte":"Volledige breedte";
-const hide=actionButton("×",()=>updateHomeWidgets(items=>items.splice(index,1)),"home-control home-control-hide");hide.title="Widget verbergen";
-[up,down,size,hide].forEach(b=>b.setAttribute("aria-label",b.title));
-controls.append(handle,up,down,size,hide);header.appendChild(controls);
-}
-const body=element("div","home-widget-body");body.appendChild(element("p","home-widget-subtitle",def.subtitle));
-fillHomeWidget(body,widget.id,data,config);
-card.append(header,body);grid.appendChild(card);
-});
-if(!config.widgets.length) homeEmpty(grid,"Geen widgets zichtbaar. Klik op Home indelen om je startpagina in te richten.");
-const picker=document.getElementById("home-widget-picker"); picker.replaceChildren();
-Object.entries(homeWidgets).filter(([id])=>!config.widgets.some(w=>w.id===id)).forEach(([id,def])=>{const opt=element("option","",def.title);opt.value=id;picker.appendChild(opt);});
-const noOptions=!picker.children.length;picker.disabled=noOptions;document.getElementById("home-add-widget").disabled=noOptions;
-}
-function initHome() {
-document.getElementById("home-nav").addEventListener("click",goHome);
-document.getElementById("home-edit").addEventListener("click",()=>{editingHome=!editingHome;renderHome();});
-document.getElementById("home-add-widget").addEventListener("click",()=>{
-const id=document.getElementById("home-widget-picker").value;
-if(Object.hasOwn(homeWidgets,id)&&!homeConfig().widgets.some(w=>w.id===id))updateHomeWidgets(items=>items.push({id,wide:false}));
-});
-document.getElementById("home-reset").addEventListener("click",()=>{homeConfig().widgets=homeDefault.map(w=>({...w}));saveHome();renderHome();});
-}
-const exampleProjects = [
-{
-id: "p1",
-name: "Productontwikkeling",
-tasks: [
-{ id: "t1", name: "Concept uitwerken", owner: "Giovanni", status: "done", priority: "normal", date: "2027-01-05" },
-{ id: "t2", name: "Prototype voorbereiden", owner: "IT", status: "working", priority: "high", date: "2027-01-12" },
-{ id: "t3", name: "Kwaliteit testen", owner: "Team", status: "todo", priority: "normal", date: "2027-01-15" }
-]
-},
-{
-id: "p2",
-name: "Website",
-tasks: [
-{ id: "t4", name: "Productpagina verbeteren", owner: "Marketing", status: "working", priority: "high", date: "2027-01-08" },
-{ id: "t5", name: "Nieuwe foto's selecteren", owner: "", status: "todo", priority: "low", date: "" }
-]
-},
-{
-id: "p3",
-name: "Interne projecten",
-tasks: []
-}
-];
+let projectLoadError = false;
 const storageKey = "vecta-flows-v1";
 const statusOptions = [
 ["todo", "Te doen"],
@@ -1447,12 +1166,16 @@ const priorityOptions = [
 ];
 function loadProjects() {
 try {
-const saved = JSON.parse(localStorage.getItem(storageKey));
-if (Array.isArray(saved)) return saved;
-} catch (error) {
-console.warn("Opgeslagen projecten konden niet worden gelezen.", error);
+const raw=localStorage.getItem(storageKey);
+if(raw===null)return [];
+const saved=JSON.parse(raw);
+if(Array.isArray(saved))return saved;
+projectLoadError=true;
+} catch(error) {
+projectLoadError=true;
+console.error("Opgeslagen projecten konden niet worden gelezen.",error);
 }
-return exampleProjects;
+return [];
 }
 let projects = prepareProjects(loadProjects());
 let activeProjectId = projects[0]?.id || null;
@@ -1503,20 +1226,7 @@ const footer=element("div","delete-confirm-footer");footer.appendChild(actionBut
 dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }
 function renderProjects() {
-const list=document.getElementById("project-list");list.replaceChildren();
-const query=sidebarQuery.trim().toLowerCase();
-workspaces.filter(w=>canSeeWorkspace(w)&&w.name.toLowerCase().includes(query)).forEach(workspace=>{
-const visible=projects.filter(p=>p.workspaceId===workspace.id&&canSeeProject(p));
-const active=workspace.id===activeWorkspaceId&&!homeMode&&!premiumMode;
-const shell=element("section","workspace-nav-item"+(active?" active-workspace":""));
-const button=actionButton("",()=>switchWorkspace(workspace.id),"workspace-nav-link");
-if(active)button.setAttribute("aria-current","page");
-button.append(element("span","workspace-nav-icon",workspace.visibility==="private"?"⌑":"▦"),element("span","workspace-nav-name",workspace.name),element("span","workspace-count",String(visible.length)));
-button.title=workspace.name;
-const more=actionButton("⋯",()=>workspaceMenu(workspace),"workspace-menu-dot");more.title="Opties voor "+workspace.name;more.setAttribute("aria-label",more.title);
-shell.append(button,more);list.appendChild(shell);
-});
-if(query&&!list.children.length)list.appendChild(element("p","workspace-no-projects","Geen werkruimtes gevonden"));
+renderWorkspaceNav();
 }
 function rollupBar(tasks, categories) {
 const bar=element("div","workspace-rollup");
@@ -1574,48 +1284,7 @@ const dialog=document.getElementById("project-settings-dialog");
 if(!dialog.open)dialog.showModal();
 }
 function renderWorkspaceSections(project) {
-const list=document.getElementById("workspace-project-sections");
-const panel=document.getElementById("project-panel");
-document.getElementById("project-panel-parking").appendChild(panel);
-projectMetrics=new Map();
-list.replaceChildren();
-const visible=projects.filter(p=>p.workspaceId===activeWorkspaceId&&canSeeProject(p));
-const query=workspaceProjectQuery.trim().toLowerCase();
-const rows=visible.filter(p=>p.name.toLowerCase().includes(query));
-document.getElementById("workspace-project-count").textContent=visible.length+" project"+(visible.length===1?"":"en")+" · klik op een project om taken te bekijken";
-document.getElementById("workspace-empty").hidden=visible.length>0;
-const colors=["#398960","#c59338","#5680a1","#a77eaa","#c77a5b","#568d89"];
-rows.forEach((p,index)=>{
-const section=element("article","workspace-project-section");
-section.style.setProperty("--project-accent",colors[visible.indexOf(p)%colors.length]);
-const open=workspaceOpenProjectId===p.id;
-if(open)section.classList.add("expanded");
-const header=element("div","workspace-project-header");
-const toggle=actionButton("",()=>{
-if(workspaceOpenProjectId===p.id){workspaceOpenProjectId=null;render();return;}
-activeProjectId=p.id;workspaceOpenProjectId=p.id;
-resetWorkspaceFilters();render();
-},"workspace-project-toggle");
-toggle.setAttribute("aria-expanded",String(open));toggle.setAttribute("aria-label",(open?"Inklappen ":"Uitklappen ")+p.name);
-const title=element("span","workspace-project-title");
-const count=element("small","workspace-project-count");
-const name=element("strong","",p.name);
-title.append(name,count);
-toggle.append(element("span","workspace-project-arrow",open?"▾":"▸"),title);
-header.appendChild(toggle);
-const metric=(label)=>{const box=element("div","workspace-metric");const value=element("div","workspace-metric-value");box.append(element("span","workspace-metric-label",label),value);header.appendChild(box);return value;};
-const nodes={count,deadline:metric("Deadline"),files:metric("Bestanden"),status:metric("Status"),priority:metric("Prioriteit"),progress:metric("Voortgang")};
-projectMetrics.set(p.id,nodes);writeProjectMetrics(p,nodes);
-const gearCell=element("div","workspace-project-gear-cell");
-const gear=actionButton("⚙",()=>openProjectSettings(p),"workspace-project-gear");
-gear.title="Projectinstellingen";gear.setAttribute("aria-label","Instellingen voor "+p.name);
-gearCell.appendChild(gear);header.appendChild(gearCell);
-section.appendChild(header);
-if(open&&project&&project.id===p.id)section.appendChild(panel);
-list.appendChild(section);
-});
-if(visible.length&&!rows.length)list.appendChild(element("div","workspace-project-no-results","Geen projecten gevonden. Pas je zoekterm aan."));
-return !!project&&workspaceOpenProjectId===project.id&&rows.some(p=>p.id===project.id);
+return renderWorkspaceHomeOrBoard(project);
 }
 function renderSummary() {
 const tasks = getProject().tasks.filter(task => !task.archived);
@@ -1807,7 +1476,7 @@ const filter = document.getElementById("deadline-filter").value;
 const result = getProject().tasks.filter(task => {
 const inArchive = activeView === "archive";
 if (task.archived !== inArchive) return false;
-const combined = [task.name, task.owner, ...flattenSubitems(task).map(item => item.name)]
+const combined = [task.name, ...taskOwners(task), ...flattenSubitems(task).map(item => item.name)]
 .join(" ").toLowerCase();
 if (!combined.includes(search) || !premiumTaskMatches(task)) return false;
 if (inArchive || filter === "all") return true;
@@ -1823,48 +1492,12 @@ function initials(name) {
 return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join("") || "–";
 }
 function makeOwnerSelect(task) {
-const project = findTask(task.id)?.project || getProject();
-const select = element("select", "owner-select");
-select.setAttribute("aria-label", "Verantwoordelijke");
-select.disabled = task.archived;
-const empty = element("option", "", "Niet toegewezen");
-empty.value = "";
-select.appendChild(empty);
-const allowed = demoUsers.filter(user => canAccessProjectAs(project, user));
-allowed.forEach(user => {
-const option = element("option", "", user);
-option.value = user;
-select.appendChild(option);
-});
-if (task.owner && !allowed.includes(task.owner)) {
-const legacy = element("option", "", task.owner + " (oude toewijzing)");
-legacy.value = task.owner;
-legacy.disabled = true;
-select.appendChild(legacy);
-}
-select.value = task.owner || "";
-select.addEventListener("change", () => {
-const chosen = select.value;
-if (chosen && !allowed.includes(chosen)) {
-select.value = task.owner || "";
-return;
-}
-const previous = task.owner;
-task.owner = chosen;
-if (!saveProjects()) {
-task.owner = previous;
-select.value = previous || "";
-}
-});
-return select;
+const project=findTask(task.id)?.project||getProject();
+return makeTaskPeople(project,task);
 }
 function makePeople(task) {
-const wrap = element("div", "people-cell");
-const avatar = element("span", "person-avatar", initials(task.owner || ""));
-const owner = makeOwnerSelect(task);
-owner.addEventListener("change", () => { avatar.textContent = initials(task.owner || ""); });
-wrap.append(avatar, owner);
-return wrap;
+const wrap=element("div","people-cell");
+wrap.appendChild(makeOwnerSelect(task));return wrap;
 }
 function makeStatusRollup(task) {
 const wrap = element("div", "task-status-wrap");
@@ -1920,6 +1553,7 @@ const rows = [];
 const row = element("tr", "nested-task-row");
 row.style.setProperty("--sub-depth", Math.min(depth, maxSubitemDepth));
 const title = element("div", "nested-task-title");
+if(!task.archived){const desc={kind:"subitem",projectId:getProject().id,taskId:task.id,parentId:parent.id,id:item.id};title.appendChild(flowGrip(desc,"Subitem "+item.name));flowDropTarget(row,desc);}
 const hasChildren = item.subitems?.length > 0;
 const expandable = hasChildren || (!task.archived && depth < maxSubitemDepth);
 if (expandable) {
@@ -1936,6 +1570,7 @@ const name = makeInput(item, "name", "text", "Naam subitem");
 name.disabled = task.archived;
 title.appendChild(name);
 if (hasChildren) title.appendChild(element("span", "subitem-count", String(flattenSubitems(item).length)));
+if(compactBoardEnabled()&&item.comments.length){const b=actionButton("💬"+item.comments.length,()=>openSubitem(task,item),"compact-detail-indicator");b.title="Subitemopmerkingen";title.appendChild(b);}
 addCell(row, title);
 addCell(row, element("span", "muted", depth > 1 ? "Niveau " + depth : "Subitem"));
 addCell(row, subitemStatus(task, item));
@@ -1955,7 +1590,7 @@ if (!task.archived && depth <= maxSubitemDepth) {
 const row = element("tr", "nested-task-row nested-add-row");
 row.style.setProperty("--sub-depth", depth);
 const cell = element("td");
-cell.colSpan = 8;
+cell.colSpan = boardColumnCount();
 const form = element("form", "inline-task-form");
 const field = element("input");
 field.placeholder = "+ Subitem onder " + parent.name;
@@ -1990,7 +1625,12 @@ const name = makeInput(task, "name", "text", "Taaknaam");
 name.disabled = task.archived;
 const count = actionButton(String(flattenSubitems(task).length), () => toggle.click(), "subitem-count");
 count.title = "Subitems";
+if(!task.archived){const desc={kind:"task",projectId:getProject().id,id:task.id};title.appendChild(flowGrip(desc,"Taak "+task.name));flowDropTarget(row,desc);}
 title.append(toggle, name, count, actionButton("↗", () => openTask(task.id), "open-task-icon"));
+if(compactBoardEnabled()&&(task.attachments.length||task.comments.length)){
+const detail=actionButton((task.attachments.length?"📎"+task.attachments.length+" ":"")+(task.comments.length?"💬"+task.comments.length:""),()=>openTask(task.id),"compact-detail-indicator");
+detail.title="Bestanden en opmerkingen";title.appendChild(detail);
+}
 addCell(row, title);
 addCell(row, makePeople(task));
 addCell(row, makeStatusRollup(task));
@@ -2082,14 +1722,22 @@ function renderTasks() {
 if (!getProject()) return;
 syncPremiumFilters();
 const tasks = visibleTasks();
-document.getElementById("premium-filter-count").textContent=tasks.length+" taken";
+renderBoardFilterState(tasks.length);
+renderBoardColumns();
+renderFlowTabs();
 const isKanban = activeView === "kanban";
 const isArchive = activeView === "archive";
 const isCalendar = activeView === "calendar";
-document.getElementById("table-view").hidden = isKanban || isCalendar;
+const isIdeas = activeView === "ideas";
+document.getElementById("table-view").hidden = isKanban || isCalendar || isIdeas;
 document.getElementById("kanban-view").hidden = !isKanban;
 document.getElementById("calendar-view").hidden = !isCalendar;
-document.getElementById("task-form").hidden = isArchive || activeView === "table";
+document.getElementById("ideas-view").hidden = !isIdeas;
+document.getElementById("board-filter-toggle").hidden=isIdeas;
+document.getElementById("board-filter-summary").hidden=isIdeas||document.getElementById("board-filter-summary").hidden;
+if(isIdeas)document.getElementById("premium-board-filters").hidden=true;
+document.getElementById("search").disabled=isIdeas;
+document.getElementById("task-form").hidden = isArchive || isIdeas || activeView === "table";
 document.getElementById("deadline-filter").hidden = isArchive;
 document.getElementById("add-group").hidden = isArchive;
 document.getElementById("add-step").hidden = isArchive;
@@ -2102,7 +1750,8 @@ button.setAttribute("aria-pressed", active);
 });
 document.getElementById("task-list").replaceChildren();
 document.getElementById("kanban-view").replaceChildren();
-if (isKanban) {
+if(isIdeas){renderIdeas(getProject());}
+else if (isKanban) {
 renderKanban(tasks);
 } else if (isCalendar) {
 renderCalendar(tasks);
@@ -2110,7 +1759,7 @@ renderCalendar(tasks);
 renderTable(tasks);
 }
 document.getElementById("empty-message").hidden =
-isKanban || isCalendar || activeView === "table" || tasks.length !== 0;
+isIdeas || isKanban || isCalendar || activeView === "table" || tasks.length !== 0;
 }
 function render() {
 ensureAccessibleProject();
@@ -2120,16 +1769,11 @@ renderWorkspaces();renderProjects();saveWorkspaceState();
 const homeNav=document.getElementById("home-nav");
 homeNav.classList.toggle("active",homeMode);
 if(homeMode)homeNav.setAttribute("aria-current","page");else homeNav.removeAttribute("aria-current");
-document.getElementById("home-page").hidden=!homeMode||!!premiumMode;
-document.getElementById("workspace-page").hidden=homeMode||!!premiumMode;
-document.getElementById("premium-page").hidden=!premiumMode;
+document.getElementById("home-page").hidden=!homeMode;
+document.getElementById("workspace-page").hidden=homeMode;
 renderPremiumNavigation();
 const heading=document.getElementById("project-title");
 const subtitle=document.getElementById("project-subtitle");
-if(premiumMode){
-document.getElementById("project-panel-parking").appendChild(document.getElementById("project-panel"));
-renderPremiumPage();renderNotifications();return;
-}
 if(homeMode){
 document.getElementById("workspace-location").textContent="Home";
 heading.textContent="Home";heading.hidden=true;subtitle.hidden=true;
@@ -2137,8 +1781,9 @@ document.getElementById("project-panel-parking").appendChild(document.getElement
 renderHome();renderNotifications();return;
 }
 const workspace=getWorkspace();
-heading.textContent=workspace.name;heading.hidden=false;subtitle.hidden=false;
-subtitle.textContent="Beheer alle projecten en taken in deze werkruimte.";
+heading.textContent=workspaceOpenProjectId&&project?project.name:workspace.name;heading.hidden=false;subtitle.hidden=false;
+subtitle.textContent="";subtitle.hidden=true;
+document.getElementById("workspace-location").textContent=workspaceOpenProjectId&&project?workspace.name+" / "+project.name:workspace.name;
 const badge=document.getElementById("workspace-access-badge");
 badge.textContent=workspace.visibility==="private"?"🔒 Privé · "+workspaceAudience(workspace).length+" gebruiker(s)":"● Gedeeld";
 badge.className="workspace-access-badge "+workspace.visibility;
@@ -2148,7 +1793,8 @@ accessButton.disabled=workspace.owner!==currentUser;
 accessButton.title=accessButton.disabled?"Alleen de eigenaar kan toegang beheren":"Toegang en delen";
 renderWorkspaceOverview();
 const open=renderWorkspaceSections(project);
-["project-summary","project-board"].forEach(id=>document.getElementById(id).hidden=!open);
+document.getElementById("project-summary").hidden=true;
+document.getElementById("project-board").hidden=!open;
 document.getElementById("project-tools").hidden=!open;
 if(open&&document.getElementById("project-settings-dialog").open)document.getElementById("project-settings-title").textContent=project.name;
 if(open){renderPrivacy(project);renderGroupOptions();renderSummary();renderTasks();}
@@ -2159,7 +1805,7 @@ const project = getProject();
 const name = rawName.trim();
 if (!project || !name || !project.groups.includes(group)) return;
 project.tasks.push({
-id: newId(), name, owner: "", status: "todo", priority: "normal", date: "",
+id: newId(), name, owner: groupTeam(project,group)[0]||"", owners:groupTeam(project,group), status: "todo", priority: "normal", date: "",
 subitems: [], archived: false, group, description: "", comments: [], attachments: []
 });
 if (!saveProjects()) {
@@ -2198,12 +1844,13 @@ if(!workspace.id||!canSeeWorkspace(workspace))return;
 const visibility=workspace.visibility;
 const project = {
 id: newId(), name, workspaceId: activeWorkspaceId, groups: ["Algemeen"], steps: [],
-stepLabels: {}, columnLabels: {}, tasks: [], owner: currentUser, visibility, members: [...workspaceAudience(workspace).filter(u=>u!==currentUser)]
+stepLabels: {}, columnLabels: {}, groupOwners:Object.create(null), ideas:[], tasks: [], owner: currentUser, visibility, members: [...workspaceAudience(workspace).filter(u=>u!==currentUser)]
 };
 projects.push(project);
 if (!saveProjects()) { projects.pop(); return; }
 activeProjectId = project.id;
 workspaceOpenProjectId = project.id;
+expandNavWorkspace(project.workspaceId);
 workspaceProjectQuery = "";
 document.getElementById("workspace-project-search").value = "";
 homeMode = false;
@@ -2218,6 +1865,7 @@ document.getElementById("deadline-filter").addEventListener("change", renderTask
 document.querySelectorAll(".view-tab").forEach(button => {
 button.addEventListener("click", () => {
 activeView = button.dataset.view;
+if(activeView==="archive")document.getElementById("deadline-filter").value="all";
 renderTasks();
 });
 });
@@ -2227,6 +1875,7 @@ originalProject.name = "Productontwikkeling";
 saveProjects();
 }
 try {
+if(projectLoadError)throw new Error("De bestaande gegevens konden niet worden gelezen. Wis je browseropslag niet; herstel eerst vanuit een geldige back-up.");
 initFeatures();
 initHome();
 initPremium();
