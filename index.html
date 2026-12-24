@@ -4,125 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vecta Flows</title>
-  <link rel="stylesheet" href="style.css?v=16-layout-fix">
-  <script src="script.js?v=16-access" defer></script>
+  <link rel="stylesheet" href="style.css?v=18">
+  <script src="features.js?v=18-fix" defer></script>
+  <script src="script.js?v=18-fix" defer></script>
   <style>
     /* Het originele transparante beeldmerk wordt direct in deze pagina geladen. */
     .brand-mark { width: min(100%, 174px); height: 79px; padding: 0; background: transparent; box-shadow: none; border: 0; border-radius: 0; }
     .brand-mark img { width: 100%; height: 100%; object-fit: contain; object-position: left center; }
     @media (max-width: 650px) { .brand-mark { width: 134px; height: 61px; flex: 0 0 134px; } }
   </style>
-<style id="workspace-layout-style">
-/* Werkruimte als pagina: één overzicht met uitklapbare projectsecties. */
-.workspace-nav-item {display:flex;align-items:center;gap:3px;min-width:0;border-radius:8px;padding:2px;}
-.workspace-nav-item:hover {background:#214c37}
-.workspace-nav-item.active-workspace {background:#2a5b43;box-shadow:inset 3px 0 #91c6a1;}
-.workspace-nav-link {display:flex;align-items:center;gap:8px;min-width:0;flex:1;background:none;color:#c5decc;text-align:left;border:0;border-radius:6px;cursor:pointer;font:inherit;font-weight:650;padding:9px 5px 9px 8px;}
-.workspace-nav-item.active-workspace .workspace-nav-link {color:#fff;}
-.workspace-nav-icon {font-size:15px;color:#a8c9b0;flex:none;}
-.workspace-nav-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
-.workspace-menu-dot {border:0;border-radius:6px;color:#b5d0bd;background:transparent;font-size:19px;cursor:pointer;width:26px;height:29px;flex:none;}
-.workspace-menu-dot:hover {background:#3a6e52;color:white;}
-.workspace-page {display:grid;gap:17px;}
-.workspace-page-toolbar {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:16px 0 3px;}
-.workspace-page-toolbar h2 {margin:0 0 5px;color:#183d29;font-size:22px;letter-spacing:-.4px;}
-.workspace-page-toolbar p {margin:0;font-size:12px;}
-.workspace-page-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.workspace-page-controls input {width:200px;max-width:100%;padding:10px 12px;border:1px solid #d5e2d7;border-radius:8px;background:#fff;color:#284f37;font:inherit;}
-.workspace-project-sections {display:grid;gap:10px;min-width:0;}
-.workspace-project-section {--project-accent:#398960;border:1px solid #dce7dc;border-radius:11px;background:#fff;box-shadow:0 2px 6px #173a2810;min-width:0;overflow:hidden;}
-.workspace-project-section.expanded {border-color:#b9d1c0;box-shadow:0 4px 18px #163c3411;}
-.workspace-project-header {
-  display:grid;grid-template-columns:minmax(200px,2.4fr) minmax(65px,.65fr) minmax(58px,.55fr) minmax(85px,1fr) minmax(85px,1fr) minmax(90px,1fr);
-  min-width:0;align-items:stretch;border-left:5px solid var(--project-accent);background:#fafcf9;
-}
-.workspace-project-section.expanded .workspace-project-header {background:#f2f7f2;border-bottom:1px solid #dce7dc;}
-.workspace-project-toggle {display:flex;align-items:center;gap:10px;text-align:left;min-width:0;padding:15px 12px;border:0;background:transparent;color:var(--project-accent);cursor:pointer;font:inherit;}
-.workspace-project-toggle:hover {background:#eef5ed;}
-.workspace-project-arrow {font-size:15px;font-weight:750;flex:none;}
-.workspace-project-title {display:grid;gap:5px;flex:1;min-width:0;}
-.workspace-project-title strong {font-size:15px;line-height:1.28;overflow-wrap:anywhere;letter-spacing:-.2px;font-weight:720;}
-.workspace-project-count {font-size:11px;color:#788b7d;font-weight:500;line-height:1.3;}
-.workspace-private-tag {display:inline-flex;font-size:10px;background:#fdefd9;color:#9c6c22;border:1px solid #f1e0bb;border-radius:5px;padding:3px 5px;white-space:nowrap;}
-.workspace-metric {min-width:0;display:grid;align-content:center;justify-items:center;gap:7px;padding:11px 9px;border-left:1px solid #e6ede5;}
-.workspace-metric-label {font-size:10px;color:#748879;font-weight:600;}
-.workspace-metric-value {display:grid;place-items:center;min-height:16px;width:100%;font-size:12px;color:#36553f;font-weight:650;}
-.workspace-rollup {height:13px;width:100%;border-radius:4px;background:#e1e9e1;display:flex;overflow:hidden;}
-.workspace-rollup span {display:block;height:100%;}
-.workspace-completion {display:flex;align-items:center;gap:7px;width:100%;font-size:11px;}
-.workspace-completion-track {flex:1;min-width:20px;height:7px;background:#e1ebe1;border-radius:5px;overflow:hidden;}
-.workspace-completion-track span {height:100%;display:block;background:#4b9468;}
-.workspace-inline-panel {padding:16px;min-width:0;background:#fff;}
-.workspace-inline-panel .project-tools {margin:0 0 12px;}
-.workspace-inline-panel .summary {margin:13px 0;gap:8px;}
-.workspace-inline-panel .summary .card {padding:10px 13px;min-height:0;}
-.workspace-inline-panel .summary .card strong {font-size:22px;}
-.workspace-inline-panel .summary .kpi-icon {width:24px;height:24px;}
-.workspace-inline-panel #project-board {border:1px solid #e3ebe2;box-shadow:none;padding:14px 12px;}
-.workspace-inline-panel .board-toolbar {top:0;}
-.workspace-project-no-results {padding:23px;border:1px dashed #d1e1d3;border-radius:9px;color:#778b7b;text-align:center;background:#fafdf9;}
-@media(max-width:1180px){
-  .workspace-project-header {grid-template-columns:minmax(170px,2fr) minmax(55px,.6fr) minmax(48px,.5fr) minmax(70px,1fr) minmax(70px,1fr) minmax(75px,1fr);}
-  .workspace-metric{padding:9px 5px;}
-  .workspace-project-toggle{padding:12px 8px;}
-}
-@media(max-width:930px){
- .workspace-project-header{grid-template-columns:repeat(5,minmax(0,1fr));}
- .workspace-project-toggle{grid-column:1/-1;border-bottom:1px solid #e6ede5;}
- .workspace-metric:nth-child(2){border-left:0;}
- .workspace-inline-panel{padding:9px;}
-}
-@media(max-width:560px){
-  .workspace-metric{padding:8px 4px;}
-  .workspace-metric-label{font-size:9px;}
-  .workspace-page-controls input{width:145px;}
-  .workspace-completion{gap:3px;}
-  .workspace-completion-track{min-width:8px;}
-  .workspace-private-tag{font-size:9px;}
-}
 
-</style>
-<style id="project-gear-style">
 
-/* Projectinstellingen achter een tandwiel. */
-.workspace-project-header {grid-template-columns:minmax(180px,2.4fr) minmax(65px,.65fr) minmax(58px,.55fr) minmax(80px,1fr) minmax(80px,1fr) minmax(90px,1fr) 44px;}
-.workspace-project-gear-cell {display:grid;place-items:center;border-left:1px solid #e6ede5;padding:4px;}
-.workspace-project-gear {display:grid;place-items:center;width:34px;height:34px;border:1px solid #d6e5d8;border-radius:8px;color:#52735a;background:#fff;cursor:pointer;font:inherit;font-size:19px;}
-.workspace-project-gear:hover {color:#254c35;background:#edf5ed;border-color:#accab2;}
-.project-settings-dialog {width:min(450px,calc(100vw - 32px));box-sizing:border-box;}
-.project-settings-dialog .project-tools {display:grid;grid-template-columns:1fr;gap:12px;margin:17px 0 0;}
-.project-settings-dialog .project-tools > * {width:100%;box-sizing:border-box;min-height:40px;}
-.project-settings-dialog .project-tools button {justify-content:flex-start;padding:11px 13px;text-align:left;}
-.project-settings-dialog .project-tools select {padding:10px 12px;}
-.project-settings-dialog .project-tools .visibility-label {min-height:32px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}
-.project-settings-dialog #delete-project {margin-top:8px;border-top:1px solid #ecd7d7;}
-@media(max-width:1180px){
-  .workspace-project-header{grid-template-columns:minmax(150px,2fr) minmax(55px,.6fr) minmax(48px,.5fr) minmax(60px,1fr) minmax(60px,1fr) minmax(70px,1fr) 40px;}
-}
-@media(max-width:930px){
- .workspace-project-header{grid-template-columns:repeat(5,minmax(0,1fr));}
- .workspace-project-toggle{grid-column:1/5;grid-row:1;}
- .workspace-project-gear-cell{grid-column:5/6;grid-row:1;border-left:0;border-bottom:1px solid #e6ede5;}
-}
 
-</style>
-<style id="workspace-access-style">
-
-/* Werkruimte-instellingen en overerving van toegangsrechten. */
-.workspace-page-label {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;}
-.workspace-page-label h2 {margin:0;}
-.workspace-access-badge {font-size:10px;font-weight:650;padding:5px 8px;border-radius:6px;white-space:nowrap;}
-.workspace-access-badge.shared {background:#e2f1e4;color:#37724b;}
-.workspace-access-badge.private {background:#fdefd9;color:#9c6c22;}
-.workspace-access-button {font-size:11px;padding:5px 8px;}
-.workspace-access-form {gap:12px;}
-.workspace-access-form .workspace-access-label {display:grid;gap:6px;color:#36553f;font-size:12px;font-weight:650;}
-.workspace-access-form select {width:100%;padding:11px;border:1px solid #ccded0;border-radius:8px;background:#fafdf9;color:#21432e;font:inherit;}
-.workspace-access-form .share-members {max-height:210px;overflow:auto;}
-.workspace-access-form .share-members input {width:auto;}
-.workspace-access-form p {margin:0;font-size:11px;}
-
-</style>
 </head>
 <body>
   <aside class="sidebar">
@@ -134,6 +27,8 @@
     <button id="home-nav" type="button" class="home-nav">
       <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z"/></svg><span>Home</span>
     </button>
+    <button id="my-work-nav" type="button" class="home-nav premium-nav"><span class="premium-nav-icon">✓</span><span>Mijn werk</span><span id="my-work-count" class="nav-pill">0</span></button>
+    <button id="insights-nav" type="button" class="home-nav premium-nav"><span class="premium-nav-icon">◫</span><span>Teamoverzicht</span></button>
     <div class="workspace-tree-header">
       <p class="side-label">WERKRUIMTES</p>
       <button id="new-workspace" class="workspace-new-icon" type="button" aria-label="Nieuwe werkruimte" title="Nieuwe werkruimte">+</button>
@@ -157,9 +52,11 @@
         <p class="muted" id="project-subtitle">Alle taken, deadlines en voortgang op één plek.</p>
       </div>
       <div class="header-tools">
+        <button id="global-search-button" type="button" class="premium-search-trigger"><span>⌕</span> <span>Alles zoeken</span><kbd>⌘ K</kbd></button>
+        <button id="quick-add" type="button" class="primary premium-add">+ Taak</button>
         <div class="account-chip"><span class="account-icon"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg></span><label class="demo-user">Demo-gebruiker<select id="demo-user"></select></label></div>
         <button id="notification-button" class="notification-button" type="button" aria-label="Meldingen"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span id="notification-count">0</span></button>
-        <span class="badge">VERSIE 1.6</span>
+        <span class="badge">V1.8</span>
       </div>
     </header>
 
@@ -176,6 +73,7 @@
       <div class="home-grid" id="home-grid"></div>
       <p class="home-footer-note">Persoonlijke demo-omgeving · Je indeling en notities worden in deze browser opgeslagen.</p>
     </section>
+    <section id="premium-page" class="premium-page" aria-label="Mijn werk en teamoverzicht" hidden></section>
     <section id="workspace-page" class="workspace-page" aria-label="Projecten in de werkruimte" hidden>
       <div class="workspace-page-toolbar">
         <div><div class="workspace-page-label"><h2>Projecten</h2><span id="workspace-access-badge" class="workspace-access-badge"></span><button id="workspace-access-button" type="button" class="small-button workspace-access-button" aria-label="Toegang en delen">⚙ Toegang</button></div><p id="workspace-project-count" class="muted"></p></div>
@@ -190,6 +88,7 @@
       <p>Maak je eerste project in deze werkruimte om taken te kunnen toevoegen.</p>
       <button id="empty-new-project" class="primary" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nieuw project</span></button>
     </section>
+      <div id="workspace-overview" class="premium-metrics workspace-overview"></div>
       <div id="workspace-project-sections" class="workspace-project-sections"></div>
       <div id="project-panel-parking" hidden>
         <div id="project-panel" class="workspace-inline-panel">
@@ -239,6 +138,14 @@
         </select></div>
       </div>
 
+      <div class="premium-board-filters" id="premium-board-filters">
+        <select id="premium-owner-filter" aria-label="Filter verantwoordelijke"></select>
+        <select id="premium-status-filter" aria-label="Filter status"></select>
+        <select id="premium-priority-filter" aria-label="Filter prioriteit"><option value="">Alle prioriteiten</option><option value="urgent">Urgent</option><option value="high">Hoog</option><option value="normal">Normaal</option><option value="low">Laag</option></select>
+        <select id="premium-sort" aria-label="Sortering"><option value="">Volgorde op bord</option><option value="deadline">Deadline eerst</option><option value="priority">Prioriteit eerst</option><option value="name">Naam A–Z</option></select>
+        <button type="button" id="premium-clear-filters" class="small-button">Wis filters</button>
+        <span id="premium-filter-count" role="status"></span>
+      </div>
       <form id="task-form" class="add-form">
         <input id="task-name" placeholder="Nieuwe taak..." aria-label="Nieuwe taak" required>
         <select id="task-group" aria-label="Groep voor nieuwe taak"></select>
@@ -293,6 +200,12 @@
       <p class="muted" id="new-project-owner"></p>
       <button type="submit" class="primary">Bord aanmaken</button>
     </form>
+  </dialog>
+  <dialog id="search-dialog" class="premium-dialog" aria-label="Alles zoeken">
+    <div class="premium-dialog-head"><div><p class="eyebrow">COMMANDO CENTRUM</p><h2>Vind alles in Flows</h2></div><button id="close-search" class="delete" type="button" aria-label="Sluiten">×</button></div>
+    <input id="global-search-input" type="search" placeholder="Zoek werkruimte, project, taak of subitem…" autocomplete="off" aria-label="Alles zoeken">
+    <div id="global-search-results" role="list" class="premium-search-results"></div>
+    <div class="premium-dialog-foot"><span>Alleen werkruimtes waartoe je toegang hebt</span><kbd>Esc</kbd></div>
   </dialog>
   <dialog id="task-dialog" class="drawer" aria-label="Taakdetails">
     <div class="drawer-header">
