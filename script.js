@@ -95,6 +95,7 @@ parent.subitems.forEach(item => {
 if (typeof item.status !== "string") item.status = item.done ? "done" : "todo";
 if (!Array.isArray(item.comments)) item.comments = [];
 if(typeof item.date!=="string")item.date="";
+if(v113HasExplicitOwners(item))normalizeTaskOwners(item);
 item.done = item.status === "done";
 normalizeSubitems(item);
 });
@@ -218,6 +219,7 @@ const tableColumns = [
 const groupColors = ["#187650", "#365f9a", "#b9812d", "#8667a8", "#48888c"];
 async function renameColumn(key, defaultName) {
 const project = getProject();
+const custom=v113Column(project,key);if(custom){v113ColumnEditor(project,custom);return;}
 const next = (await promptSite("Nieuwe kolomtitel:", project.columnLabels[key] || defaultName))?.trim();
 if (!next) return;
 project.columnLabels[key] = next.slice(0, 40);
@@ -276,6 +278,7 @@ const label = activeView === "archive" ? element("span", "group-name", group)
 : actionButton(group, () => renameGroup(group), "group-name");
 label.title = "Klik om de groep te hernoemen";
 const subCount = members.reduce((sum, task) => sum + flattenSubitems(task).length, 0);
+const groupCheck=bulkGroupCheckbox(project,group,members,collapsed);if(groupCheck)header.append(groupCheck);
 header.append(toggle, label, element("span", "group-count",
 members.length + " taken · " + subCount + " subitems"));
 if(activeView!=="archive"){
@@ -292,13 +295,14 @@ columns.style.setProperty("--group-color", color);
 visibleBoardColumns().forEach(([key, title]) => {
 const col = element("th");
 col.scope = "col";
-const text = project.columnLabels[key] || title;
+const text = v113Column(project,key)?.name || project.columnLabels[key] || title;
 if (text && activeView !== "archive") {
 if(!["task","actions"].includes(key)){const desc={kind:"column",projectId:project.id,id:key};col.appendChild(flowGrip(desc,title,true));flowDropTarget(col,desc,true);}
 const button = actionButton(text, () => renameColumn(key, title), "column-name");
 button.title = "Klik om kolomtitel te wijzigen";
 col.appendChild(button);
 } else col.textContent = text;
+if(key==="actions"&&activeView!=="archive"){const plus=actionButton("+",()=>v114ColumnLibrary(project),"v114-add-column");plus.title="Kolom toevoegen";plus.setAttribute("aria-label","Kolom toevoegen aan "+project.name);col.appendChild(plus);}
 if(activeView!=="archive")col.appendChild(makeColumnResize(key,text||"Acties"));
 columns.appendChild(col);
 });
@@ -306,7 +310,7 @@ list.appendChild(columns);
 members.forEach(task => {
 const rows = addRow(task);
 (Array.isArray(rows) ? rows : [rows]).forEach(row => {
-if(row.children.length===8){const cells=Array.from(row.children);row.replaceChildren(...visibleBoardColumns().map(([key])=>cells[tableColumns.findIndex(([k])=>k===key)]));}
+if(row.children.length===8&&row.v113Node){const cells=Array.from(row.children);row.replaceChildren(...visibleBoardColumns().map(([key])=>{const custom=v113Column(project,key);return custom?v113ColumnCell(project,task,row.v113Node,custom):cells[tableColumns.findIndex(([k])=>k===key)];}));}
 row.style.setProperty("--group-color", color);
 list.appendChild(row);
 });
@@ -673,8 +677,8 @@ if (dateKey(day) === today) cell.classList.add("current");
 cell.appendChild(element("span", "calendar-number", String(day.getDate())));
 tasks.forEach(task=>{
   const key=dateKey(day),filter=document.getElementById("deadline-filter").value;
-  if(task.date===key&&deadlineMatches(task,filter))cell.appendChild(actionButton(task.name,()=>openTask(task.id),"calendar-task "+deadlineInfo(task).type));
-  flattenSubitems(task).filter(item=>item.date===key&&deadlineMatches(item,filter)).forEach(item=>{const b=actionButton("↳ "+item.name,()=>openSubitem(task,item),"calendar-task calendar-subitem "+deadlineInfo(item).type);b.title=task.name+" / "+item.name;cell.appendChild(b);});
+  if(task.date===key&&deadlineMatches(task,filter)&&v113OwnerNodeMatches(task,task))cell.appendChild(actionButton(task.name,()=>openTask(task.id),"calendar-task "+deadlineInfo(task).type));
+  flattenSubitems(task).filter(item=>item.date===key&&deadlineMatches(item,filter)&&v113OwnerNodeMatches(task,item)).forEach(item=>{const b=actionButton("↳ "+item.name,()=>openSubitem(task,item),"calendar-task calendar-subitem "+deadlineInfo(item).type);b.title=task.name+" / "+item.name;cell.appendChild(b);});
 });
 grid.appendChild(cell);
 }
@@ -752,6 +756,7 @@ properties.appendChild(ownerLabel);
 info.appendChild(properties);
 info.appendChild(premiumDetailFields(project, task));
 info.appendChild(planSummary(project, task));
+info.appendChild(v113DetailFields(project,task));
 const notesLabel = element("label", "", "Omschrijving");
 const description = element("textarea");
 description.placeholder = "Beschrijf de taak...";
@@ -769,13 +774,14 @@ subitems.classList.add("detail-subtasks");
 const subtasks=flattenSubitems(task),done=subtasks.filter(s=>s.status==="done").length;
 const progress=element("div","detail-subtask-progress");progress.append(element("strong","",done+" van "+subtasks.length+" afgerond"));
 const track=element("div","detail-subtask-track"),bar=element("span");bar.style.width=(subtasks.length?Math.round(done/subtasks.length*100):0)+"%";track.append(bar);progress.append(track);subitems.append(progress);
-const subtree=makeSubitems(task,task.archived);subtree.open=true;subtree.classList.add("detail-root-subtasks");subitems.append(subtree);
+const subtree=makeSubitems(task,task.archived,task,0,true);subtree.open=true;subtree.classList.add("detail-root-subtasks");subitems.append(subtree);
 content.appendChild(info);content.appendChild(subitems);
 const files = detailSection("Bestanden (" + task.attachments.length + ")");
 if(!task.attachments.length)files.appendChild(element("p", "muted", "Nog geen bestanden toegevoegd."));
 task.attachments.forEach(file => {
 const box = element("div", "file-card");box.dataset.fileId=file.id;
 box.appendChild(element("div", "file-name", file.name));
+const locationLabel=v114AttachmentLocation(project,task,file);if(locationLabel)box.appendChild(element("small","v114-attachment-origin",locationLabel));
 box.appendChild(element("p", "file-meta",
 Math.ceil(file.size / 1024) + " KB · " + file.author + " · " + dateTime(file.createdAt)));
 const controls = element("div", "file-actions");
@@ -789,7 +795,7 @@ if (!await confirmDelete("Bestand verwijderen?", "‘" + file.name + "’ wordt 
 const old = task.attachments;
 task.attachments = old.filter(item => item.id !== file.id);
 if (!saveProjects()) task.attachments = old;
-renderDetail();
+renderDetail();renderTasks();
 }));
 }
 box.appendChild(controls);
@@ -840,12 +846,14 @@ comments.appendChild(form);
 content.appendChild(comments);
 const activity=premiumActivity(task);content.appendChild(activity);
 setupDetailTabs([["overview","Overzicht",info],["subtasks","Subtaken",subitems,subtasks.length],["updates","Updates",comments,task.comments.length],["files","Bestanden",files,task.attachments.length],["activity","Activiteit",activity]]);
+syncVectaChoices();
 }
 function totalFileBytes() {
 return projects.reduce((total, project) => total + project.tasks.reduce(
 (sub, task) => sub + task.attachments.reduce((sum, file) => sum + file.size, 0), 0), 0);
 }
-async function attachFile(task, file) {
+async function attachFile(task, file, location = null) {
+const initial=findTask(task.id);if(!initial||initial.task!==task||task.archived||!v114FileLocationAllowed(initial.project,task,location)||!file||typeof file.name!=="string"||!Number.isFinite(file.size)||file.size<0)return false;
 if (file.size > maxFileSize || totalFileBytes() + file.size > maxAttachments) {
 showSiteNotice("Dit bestand is te groot voor de lokale proefversie. Maximaal 512 KB per bestand en ongeveer 1,5 MB totaal.");
 return;
@@ -859,14 +867,14 @@ reader.onerror = reject;
 reader.readAsDataURL(file);
 });
 const stillThere = findTask(task.id);
-if (!stillThere || stillThere.task !== task || task.archived || currentUser!==author) return false;
+if (!stillThere || stillThere.task !== task || task.archived || currentUser!==author || !v114FileLocationAllowed(stillThere.project,task,location)) return false;
 if (totalFileBytes() + file.size > maxAttachments) {
 showSiteNotice("De lokale bijlagenlimiet is bereikt.");
 return;
 }
 task.attachments.push({
 id: newId(), name: file.name, size: file.size, type: file.type || "application/octet-stream",
-createdAt: new Date().toISOString(), author, data
+createdAt: new Date().toISOString(), author, data, ...(location?{columnId:location.columnId,nodeId:location.nodeId}:{})
 });
 if (!saveProjects()) {task.attachments.pop();return false;}
 if (detailTaskId === task.id) renderDetail();
@@ -1029,6 +1037,7 @@ item && unique(item.id) && str(item.name) && typeof item.done === "boolean" &&
 (item.status === undefined || ["todo", "working", "done", "blocked"].includes(item.status) ||
 (project.steps || []).some(step => step.id === item.status)) &&
 (item.date === undefined || str(item.date)) &&
+(item.owner === undefined || str(item.owner)) && (item.owners === undefined || (Array.isArray(item.owners) && item.owners.every(str))) &&
 (item.comments === undefined || (Array.isArray(item.comments) && item.comments.every(comment =>
 comment && unique(comment.id) && str(comment.author) && str(comment.createdAt) &&
 str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(str)))) &&
@@ -1051,7 +1060,7 @@ str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(s
 Array.isArray(task.attachments) && task.attachments.every(file =>
 file && unique(file.id) && str(file.name) && str(file.type) && str(file.author) &&
 str(file.createdAt) && Number.isFinite(file.size) && file.size >= 0 &&
-file.size <= maxFileSize && str(file.data) && /^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(file.data))
+file.size <= maxFileSize && ((file.columnId===undefined&&file.nodeId===undefined)||(str(file.columnId)&&file.columnId.startsWith("custom-")&&str(file.nodeId)&&file.nodeId.length>0)) && str(file.data) && /^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(file.data))
 ));
 }
 async function importBackup(file) {
@@ -1107,7 +1116,7 @@ user.appendChild(option);
 });
 user.value = currentUser;
 user.addEventListener("change", () => {
-flowClearDrag();clearTimeout(flowToastTimer);flowUndo=null;document.getElementById("flow-toast").hidden=true;
+flowClearDrag();clearBulkSelection();clearTimeout(flowToastTimer);flowUndo=null;document.getElementById("flow-toast").hidden=true;
 currentUser = user.value;
 premiumWorkScope="mine";premiumWorkFilter="open";premiumWorkQuery="";
 document.getElementById("global-search-input").value="";
@@ -1339,6 +1348,7 @@ if(!saveProjects()){task[field]=old;input.value=old||"";}
 return input;
 }
 function makeSelect(task, field, options) {
+if(field==="priority")return taskPriorityPicker(task);
 if(field==="status")return statusPalette(findTask(task.id)?.project||getProject(),task);
 const select = document.createElement("select");
 select.setAttribute("aria-label", field === "status" ? "Status" : "Prioriteit");
@@ -1392,7 +1402,7 @@ input.addEventListener("change", updateBadge);
 wrapper.append(input, badge);
 return wrapper;
 }
-function makeSubitems(task, locked = false, parent = task, depth = 0) {
+function makeSubitems(task, locked = false, parent = task, depth = 0, inDrawer=false) {
 const details = element("details", "task-details" + (depth ? " nested-details" : ""));
 details.open = expandedTasks.has(parent.id);
 details.addEventListener("toggle", () => {
@@ -1414,12 +1424,13 @@ name.disabled = locked;
 const status=statusPalette(findTask(task.id)?.project||getProject(),item,task);status.disabled=locked;
 row.classList.toggle("checked",item.done);
 row.append(name,status,makeSubitemDeadline(task,item,locked));
+const subPeople=makeSubitemPeople(findTask(task.id)?.project||getProject(),task,item,locked,true);
 if (!locked) row.appendChild(actionButton("×", async () => {
 if (await removeNestedItem(parent, item)) refreshSubtree(task);
 }, "delete"));
-block.append(row, planSummary(findTask(task.id)?.project||getProject(),task,item), makeSubComments(task, item, locked));
+block.append(row,subPeople, planSummary(findTask(task.id)?.project||getProject(),task,item));if(inDrawer)block.appendChild(v113DetailFields(findTask(task.id)?.project||getProject(),task,item));block.appendChild(makeSubComments(task, item, locked));
 if (item.subitems?.length || (!locked && depth + 1 < maxSubitemDepth)) {
-block.appendChild(makeSubitems(task, locked, item, depth + 1));
+block.appendChild(makeSubitems(task, locked, item, depth + 1,inDrawer));
 }
 list.appendChild(block);
 });
@@ -1486,7 +1497,7 @@ const filter = document.getElementById("deadline-filter").value;
 const result = getProject().tasks.filter(task => {
 const inArchive = activeView === "archive";
 if (task.archived !== inArchive) return false;
-const combined = [task.name, ...taskOwners(task), ...flattenSubitems(task).map(item => item.name)]
+const combined = [task.name, ...taskOwners(task), ...v113SearchValues(getProject(),task,task), ...flattenSubitems(task).flatMap(item => [item.name,...v113EffectiveOwners(task,item),...v113SearchValues(getProject(),item,task)])]
 .join(" ").toLowerCase();
 if (!combined.includes(search) || !premiumTaskMatches(task)) return false;
 if (inArchive || filter === "all") return true;
@@ -1538,7 +1549,8 @@ function subitemStatus(task,item){return statusPalette(getProject(),item,task);}
 function renderSubRows(task, parent = task, depth = 1) {
 const rows = [];
 (parent.subitems || []).forEach(item => {
-const row = element("tr", "nested-task-row");
+if(!v113OwnerBranchMatches(task,item))return;
+const row = element("tr", "nested-task-row");row.v113Node=item;
 row.style.setProperty("--sub-depth", Math.min(depth, maxSubitemDepth));
 const title = element("div", "nested-task-title");
 if(!task.archived){const desc={kind:"subitem",projectId:getProject().id,taskId:task.id,parentId:parent.id,id:item.id};title.appendChild(flowGrip(desc,"Subitem "+item.name));flowDropTarget(row,desc);}
@@ -1561,7 +1573,7 @@ if (hasChildren) title.appendChild(element("span", "subitem-count", String(flatt
 title.appendChild(updateButton(task,item));
 const wait = planBadge(getProject(),item,()=>planEditor(getProject(),task,item));if(wait)title.appendChild(wait);
 addCell(row, title);
-addCell(row, element("span", "muted", depth > 1 ? "Niveau " + depth : "Subitem"));
+addCell(row,makeSubitemPeople(getProject(),task,item,task.archived));
 addCell(row, subitemStatus(task, item));
 addCell(row, element("span", "muted", "–"));
 addCell(row, makeSubitemDeadline(task,item,task.archived));
@@ -1573,7 +1585,7 @@ if (await removeNestedItem(parent, item)) { renderTasks(); renderNotifications()
 }, "delete"));
 } else addCell(row, element("span"));
 rows.push(row);
-if (expandedTasks.has(item.id)) rows.push(...renderSubRows(task, item, depth + 1));
+if (expandedTasks.has(item.id)||v113OwnerExpandChildren(task,item)) rows.push(...renderSubRows(task, item, depth + 1));
 });
 if (!task.archived && depth <= maxSubitemDepth) {
 const row = element("tr", "nested-task-row nested-add-row");
@@ -1600,9 +1612,10 @@ return rows;
 function renderTable(tasks) {
 renderGroupedTable(tasks, task => {
 const rows = [];
-const row = element("tr", "main-task-row");
+const row = element("tr", "main-task-row");row.v113Node=task;
 const title = element("div", "task-title-cell");
-const expanded = expandedTasks.has(task.id);
+const bulkCheck=bulkTaskCheckbox(getProject(),task);if(bulkCheck)title.append(bulkCheck);
+const expanded = expandedTasks.has(task.id)||v113OwnerExpandChildren(task,task);
 const toggle = actionButton(expanded ? "▾" : "▸", () => {
 if (expandedTasks.has(task.id)) expandedTasks.delete(task.id);
 else expandedTasks.add(task.id);
@@ -1617,7 +1630,7 @@ count.title = "Subitems";
 if(!task.archived){const desc={kind:"task",projectId:getProject().id,id:task.id};title.appendChild(flowGrip(desc,"Taak "+task.name));flowDropTarget(row,desc);}
 title.append(toggle, name, count, updateButton(task), actionButton("↗", () => openTask(task.id), "open-task-icon"));
 const wait = planBadge(getProject(),task,()=>planEditor(getProject(),task));if(wait)title.appendChild(wait);
-if(compactBoardEnabled()&&task.attachments.length){const detail=actionButton("📎"+task.attachments.length,()=>openTask(task.id),"compact-detail-indicator");detail.title="Bestanden";title.appendChild(detail);}
+if(compactBoardEnabled()&&task.attachments.length){const detail=actionButton("📎"+task.attachments.length,()=>openTask(task.id,"files"),"compact-detail-indicator");detail.title="Bestanden";title.appendChild(detail);}
 wireFileDrop(row,task);
 addCell(row, title);
 addCell(row, makePeople(task));
@@ -1626,8 +1639,8 @@ const priority = makeSelect(task, "priority", priorityOptions);
 priority.disabled = task.archived;
 addCell(row, priority);
 addCell(row, makeDeadline(task, task.archived));
-addCell(row, actionButton("📎 " + task.attachments.length, () => openTask(task.id), "counter-button"));
-addCell(row, actionButton("💬 " + task.comments.length, () => openTask(task.id), "counter-button"));
+addCell(row, actionButton("📎 " + task.attachments.length, () => openTask(task.id,"files"), "counter-button"));
+addCell(row, actionButton("💬 " + task.comments.length, () => openTask(task.id,"updates"), "counter-button"));
 const actions = makeActions(task);
 const archiveButton = actions.firstElementChild;
 archiveButton.setAttribute("aria-label", task.archived ? "Herstellen" : "Archiveren");
@@ -1709,6 +1722,7 @@ function renderTasks() {
 if (!getProject()) return;
 syncPremiumFilters();
 const tasks = visibleTasks();
+prepareBulk(getProject(),tasks);
 renderBoardFilterState(tasks.length);
 renderBoardColumns();
 renderFlowTabs();
@@ -1750,6 +1764,7 @@ renderTable(tasks);
 }
 document.getElementById("empty-message").hidden =
 isIdeas || isKanban || isCalendar || isTimeline || activeView === "table" || tasks.length !== 0;
+syncVectaChoices();
 }
 function render() {
 ensureAccessibleProject();
@@ -1765,10 +1780,10 @@ renderPremiumNavigation();
 const heading=document.getElementById("project-title");
 const subtitle=document.getElementById("project-subtitle");
 if(homeMode){
-renderBreadcrumb();updateBoardTitleMetrics();
+clearBulkSelection();renderBreadcrumb();updateBoardTitleMetrics();
 heading.textContent="Home";heading.hidden=true;subtitle.hidden=true;
 document.getElementById("project-panel-parking").appendChild(document.getElementById("project-panel"));
-renderHome();renderNotifications();return;
+renderHome();renderNotifications();syncVectaChoices();return;
 }
 const workspace=getWorkspace();
 heading.textContent=workspaceOpenProjectId&&project?project.name:workspace.name;heading.hidden=false;subtitle.hidden=false;
@@ -1787,8 +1802,8 @@ document.getElementById("project-summary").hidden=true;
 document.getElementById("project-board").hidden=!open;
 document.getElementById("project-tools").hidden=!open;
 if(open&&document.getElementById("project-settings-dialog").open)document.getElementById("project-settings-title").textContent=project.name;
-if(open){renderPrivacy(project);renderGroupOptions();renderSummary();renderTasks();}
-renderNotifications();
+if(open){renderPrivacy(project);renderGroupOptions();renderSummary();renderTasks();}else clearBulkSelection();
+renderNotifications();syncVectaChoices();
 }
 function addTaskToGroup(rawName, group) {
 const project = getProject();
@@ -1869,7 +1884,7 @@ try {
 if(projectLoadError)throw new Error("De bestaande gegevens konden niet worden gelezen. Wis je browseropslag niet; herstel eerst vanuit een geldige back-up.");
 initFeatures();
 initHome();
-initPremium();initV111();initV112TemplatesSearch();initFlowNotifications();
+initPremium();initV113Bulk();initV111();initVectaChoices();initV112TemplatesSearch();initFlowNotifications();
 resetPremiumHistory();
 document.getElementById("sidebar-search").addEventListener("input",event=>{sidebarQuery=event.target.value;renderProjects();});
 document.getElementById("workspace-project-search").addEventListener("input",event=>{workspaceProjectQuery=event.target.value;render();});
