@@ -240,8 +240,30 @@ function renderHome() {
       controls.append(handle,up,down,smaller,bigger,hide);header.appendChild(controls);
     }
     const body=element("div","home-widget-body");body.appendChild(element("p","home-widget-subtitle",def.subtitle));
-    fillHomeWidget(body,widget.id,data,config);
-    card.append(header,body);grid.appendChild(card);
+    if(widget.id==="tasks"){
+      card.classList.add("home-mywork-widget");body.id="mywork-widget-content";
+      const summary=element("span","mywork-header-count",data.open.length+" open");
+      summary.title="Aantal openstaande toegewezen taken en subtaken";label.appendChild(summary);
+      let loaded=false;
+      const toggle=actionButton("",()=>{
+        if(config!==homeConfig())return;
+        if(!saveMyWorkCollapsed(config,config.myWorkCollapsed!==true))return;
+        paint();
+      },"mywork-collapse");
+      toggle.setAttribute("aria-controls",body.id);
+      const paint=()=>{
+        const collapsed=config.myWorkCollapsed===true;
+        body.hidden=collapsed;card.classList.toggle("mywork-collapsed",collapsed);
+        toggle.textContent=collapsed?"▸":"▾";toggle.title=collapsed?"Mijn werk uitklappen":"Mijn werk inklappen";
+        toggle.setAttribute("aria-expanded",String(!collapsed));toggle.setAttribute("aria-label",toggle.title);
+        if(!collapsed&&!loaded){loaded=true;fillHomeWidget(body,widget.id,data,config);}
+        // Restore the scroll offset when the list becomes visible again.
+        if(!collapsed){const list=body.querySelector(".mywork-widget-list");if(list)list.scrollTop=myWorkView(currentUser).scroll;}
+      };
+      header.appendChild(toggle);card.append(header,body);grid.appendChild(card);paint();
+    }else{
+      fillHomeWidget(body,widget.id,data,config);card.append(header,body);grid.appendChild(card);
+    }
   });
   if(!config.widgets.length) homeEmpty(grid,"Geen widgets zichtbaar. Klik op Home indelen om je startpagina in te richten.");
   const picker=document.getElementById("home-widget-picker"); picker.replaceChildren();
@@ -725,6 +747,7 @@ function flowParent(p,d){
   const task=p.tasks.find(t=>t.id===d.taskId&&!t.archived);if(!task)return null;
   return d.parentId===task.id?task:flattenSubitems(task).find(t=>t.id===d.parentId)||null;
 }
+function flowManualBoardOrder(){return !boardFilterCount()&&!document.getElementById("search").value.trim();}
 function flowDescriptorAllowed(desc){
   if(!desc)return false;
   if(desc.kind==="workspace")return !sidebarQuery.trim()&&personalWorkspaces().some(w=>w.id===desc.id);
@@ -732,19 +755,30 @@ function flowDescriptorAllowed(desc){
   const p=flowProject(desc);if(!p||getProject()?.id!==p.id)return false;
   if(desc.kind==="view")return true;
   if(desc.kind==="column")return activeView==="table"&&!["task","actions"].includes(desc.id)&&visibleBoardColumns().some(([key])=>key===desc.id);
-  if(activeView!=="table"||boardFilterCount()||document.getElementById("search").value.trim())return false;
+  if(activeView!=="table")return false;
   if(desc.kind==="group")return p.groups.includes(desc.id);
   if(desc.kind==="task")return p.tasks.some(t=>t.id===desc.id&&!t.archived);
-  if(desc.kind==="subitem")return !!flowParent(p,desc)?.subitems.some(s=>s.id===desc.id);
+  if(desc.kind==="subitem")return flowManualBoardOrder()&&!!flowParent(p,desc)?.subitems.some(s=>s.id===desc.id);
   return false;
 }
+function flowSourceAllowed(desc){return flowDescriptorAllowed(desc)&&(desc.kind!=="group"||flowManualBoardOrder());}
+function flowTaskTargetGroup(source,target){
+  const p=flowProject(source);if(!p)return null;
+  if(target.kind==="group")return p.groups.includes(target.id)?target.id:null;
+  if(target.kind==="task")return p.tasks.find(t=>t.id===target.id&&!t.archived)?.group??null;
+  return null;
+}
 function flowCompatible(source,target){
-  if(!flowDescriptorAllowed(source)||!flowDescriptorAllowed(target)||source.id===target.id&&source.kind===target.kind)return false;
+  if(!flowSourceAllowed(source)||!flowDescriptorAllowed(target)||source.id===target.id&&source.kind===target.kind)return false;
   if(source.kind==="workspace")return target.kind==="workspace";
   if(source.kind==="project")return target.kind==="project"&&source.workspaceId===target.workspaceId;
   if(source.projectId!==target.projectId)return false;
   if(source.kind==="column")return target.kind==="column"&&v115ColumnPartition(flowProject(source),source.id)===v115ColumnPartition(flowProject(source),target.id);
-  if(source.kind==="task")return target.kind==="task"||target.kind==="group";
+  if(source.kind==="task"){
+    const p=flowProject(source),task=p?.tasks.find(t=>t.id===source.id&&!t.archived),group=flowTaskTargetGroup(source,target);
+    if(!task||group===null||!p.groups.includes(group))return false;
+    return flowManualBoardOrder()||task.group!==group;
+  }
   if(source.kind==="subitem")return target.kind==="subitem"&&source.taskId===target.taskId&&source.parentId===target.parentId;
   return source.kind===target.kind;
 }
@@ -813,23 +847,33 @@ function performFlowMove(d,target,position="before"){
     return flowArrayChange({before,next,read:()=>parent.subitems,write:order=>{parent.subitems=order;},save:saveProjects,guard:()=>projects.includes(p)&&canSeeProject(p)&&flowParent(p,d)===parent,message:"Subitem verplaatst.",signature:arr=>JSON.stringify(arr.map(x=>x.id))});
   }
   if(d.kind==="task"){
-    const task=p.tasks.find(t=>t.id===d.id&&!t.archived);if(!task)return false;
-    const targetTask=target.kind==="task"?p.tasks.find(t=>t.id===target.id&&!t.archived):null;
-    const group=targetTask?.group||target.id;
-    if(!p.groups.includes(group))return false;
-    const before=[...p.tasks];const originalGroup=task.group;let next;
-    if(targetTask)next=reorderFlowList(before,d.id,target.id,position,x=>x.id);
-    else{
-      next=before.filter(t=>t.id!==task.id);
-      let at=-1;for(let i=0;i<next.length;i++)if(next[i].group===group)at=i;
-      next.splice(at===-1?next.length:at+1,0,task);
-    }
-    if(!next&&originalGroup===group)return false;
-    if(!next)next=before.slice();
-    if(originalGroup===group&&next.every((v,i)=>v===before[i]))return false;
-    return flowArrayChange({before,next,read:()=>p.tasks,write:order=>{p.tasks=order;},save:saveProjects,guard:()=>projects.includes(p)&&canSeeProject(p),message:originalGroup===group?"Taakvolgorde opgeslagen.":"Taak verplaatst naar "+group+".",signature:arr=>JSON.stringify(arr.map(x=>[x.id,x.group])),extra:{apply:()=>{task.group=group;if(originalGroup!==group)collapsedGroups.delete(p.id+"|"+group);},rollback:()=>{task.group=originalGroup;},matches:()=>task.group===group}});
+    const task=p.tasks.find(t=>t.id===d.id&&!t.archived),group=flowTaskTargetGroup(d,target);
+    const targetTask=target.kind==="task"&&flowManualBoardOrder()?p.tasks.find(t=>t.id===target.id&&!t.archived):null;
+    return flowMoveTaskWithinProject(p,task,group,targetTask,position);
   }
   return false;
+}
+// Group changes within the same project preserve identity, nested content, custom columns and links.
+// Under sort/search/filter, append to the actual destination group without reordering visible rows.
+function flowMoveTaskWithinProject(p,task,group,targetTask=null,position="after",user=currentUser){
+  if(user!==currentUser||!p||!projects.includes(p)||!canSeeProject(p)||!task||!p.tasks.includes(task)||task.archived||!p.groups.includes(group))return false;
+  if(targetTask&&(!p.tasks.includes(targetTask)||targetTask.archived||targetTask.group!==group||targetTask===task))return false;
+  const before=[...p.tasks],originalGroup=task.group;let next;
+  if(targetTask)next=reorderFlowList(before,task.id,targetTask.id,position,x=>x.id);
+  else{
+    // Do not reorder hidden or archived tasks relative to each other.
+    next=before.filter(t=>t!==task);
+    let at=-1;for(let i=0;i<next.length;i++)if(next[i].group===group&&!next[i].archived)at=i;
+    next.splice(at<0?next.length:at+1,0,task);
+  }
+  if(!next){if(originalGroup===group)return false;next=before.slice();}
+  if(originalGroup===group&&next.every((v,i)=>v===before[i]))return false;
+  const key=p.id+"|"+group,wasCollapsed=collapsedGroups.has(key);
+  return flowArrayChange({before,next,read:()=>p.tasks,write:order=>{p.tasks=order;},save:saveProjects,
+    guard:()=>projects.includes(p)&&canSeeProject(p)&&p.groups.includes(originalGroup)&&p.groups.includes(group)&&p.tasks.includes(task)&&!task.archived,
+    message:originalGroup===group?"Taakvolgorde opgeslagen.":"Taak verplaatst naar "+group+".",
+    signature:arr=>JSON.stringify(arr.map(x=>[x.id,x.group])),
+    extra:{apply:()=>{task.group=group;if(originalGroup!==group)collapsedGroups.delete(key);},rollback:()=>{task.group=originalGroup;if(originalGroup!==group&&wasCollapsed)collapsedGroups.add(key);},matches:()=>task.group===group}});
 }
 function flowNeighbors(d){
   if(d.kind==="workspace")return personalWorkspaces().map(w=>w.id);
@@ -848,12 +892,14 @@ function flowNudge(d,direction){
   return performFlowMove(d,{...d,id:target},direction<0?"before":"after");
 }
 function flowMoveMenu(d,label,horizontal=false){
-  if(!flowDescriptorAllowed(d)){flowToast("Wis filters of zoektermen om de bordvolgorde te wijzigen.");return;}
+  if(!flowSourceAllowed(d)){flowToast("Wis filters of zoektermen om de bordvolgorde te wijzigen.");return;}
   const dialog=siteDialog("Verplaatsen",label+" · sleep of gebruik de opties hieronder."+ (d.kind==="column"?" Gebruik het kolommenu om vaste kolommen los te maken of extra kolommen vast te zetten.":""),"↕");
   const list=element("div","calm-menu");
   const ids=flowNeighbors(d);const i=ids.indexOf(d.id);
-  const up=actionButton(horizontal?"Naar links":"Omhoog",()=>{dialog.close();flowNudge(d,-1);},"calm-menu-option");up.disabled=i<=0;
-  const down=actionButton(horizontal?"Naar rechts":"Omlaag",()=>{dialog.close();flowNudge(d,1);},"calm-menu-option");down.disabled=i<0||i>=ids.length-1;
+  const sortedTask=d.kind==="task"&&!flowManualBoardOrder();
+  const up=actionButton(horizontal?"Naar links":"Omhoog",()=>{dialog.close();flowNudge(d,-1);},"calm-menu-option");up.disabled=sortedTask||i<=0;
+  const down=actionButton(horizontal?"Naar rechts":"Omlaag",()=>{dialog.close();flowNudge(d,1);},"calm-menu-option");down.disabled=sortedTask||i<0||i>=ids.length-1;
+  if(sortedTask)list.append(element("p","muted","Wis filters of sortering om de volgorde binnen een groep te veranderen."));
   list.append(up,down);
   if(d.kind==="task"){
     const p=flowProject(d);const group=p.tasks.find(t=>t.id===d.id).group;
@@ -866,21 +912,26 @@ function flowMoveMenu(d,label,horizontal=false){
   }
   const footer=element("div","delete-confirm-footer");footer.appendChild(actionButton("Sluiten",()=>dialog.close(),"small-button"));dialog.append(list,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }
+function flowClearDropIndicators(except=null){
+  for(const cls of ["flow-drop-before","flow-drop-after","flow-drop-group"]){
+    for(const node of document.querySelectorAll("."+cls))if(node!==except)node.classList.remove(cls);
+  }
+}
 function flowClearDrag(){
-  flowDragState=null;
-  for(const node of document.querySelectorAll(".flow-drop-before"))node.classList.remove("flow-drop-before");
-  for(const node of document.querySelectorAll(".flow-drop-after"))node.classList.remove("flow-drop-after");
+  flowDragState=null;flowClearDropIndicators();
   for(const node of document.querySelectorAll(".flow-dragging"))node.classList.remove("flow-dragging");
+  document.body.classList.remove("flow-task-drag-active");
 }
 function flowGrip(d,label,horizontal=false){
   const grip=actionButton("⠿",()=>flowMoveMenu(d,label,horizontal),"flow-grip");
-  grip.title="Sleep "+label+" · klik voor verplaatsen";
+  grip.title=d.kind==="task"?"Sleep naar een andere groep of positie · klik voor verplaatsen":"Sleep "+label+" · klik voor verplaatsen";
   grip.setAttribute("aria-label","Verplaats "+label);
   grip.dataset.flowKey=JSON.stringify(d);
   grip.draggable=true;
   grip.addEventListener("dragstart",e=>{
-    if(!flowDescriptorAllowed(d)){e.preventDefault();flowToast("Wis filters of zoektermen om de volgorde te wijzigen.");return;}
-    flowDragState=d;grip.classList.add("flow-dragging");
+    if(!flowSourceAllowed(d)){e.preventDefault();flowToast("Wis filters of zoektermen om de volgorde te wijzigen.");return;}
+    e.stopPropagation?.();flowClearDrag();flowDragState=d;grip.classList.add("flow-dragging");
+    if(d.kind==="task")document.body.classList.add("flow-task-drag-active");
     if(e.dataTransfer){e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain","vecta-flow-"+d.kind);}
   });
   grip.addEventListener("dragend",flowClearDrag);
@@ -891,23 +942,27 @@ function flowGrip(d,label,horizontal=false){
   });
   return grip;
 }
-function flowDropTarget(node,d,horizontal=false){
+function flowDropTarget(node,d,horizontal=false,taskOnly=false){
+  const allowed=(source,e)=>!isFileDrag(e)&&(!taskOnly||source?.kind==="task")&&flowCompatible(source,d);
+  const groupDrop=source=>source?.kind==="task"&&(d.kind==="group"||!flowManualBoardOrder());
   const getPosition=e=>{
     const rect=node.getBoundingClientRect();
     return horizontal?(e.clientX<rect.left+rect.width/2?"before":"after"):(e.clientY<rect.top+rect.height/2?"before":"after");
   };
   node.addEventListener("dragover",e=>{
-    if(!flowCompatible(flowDragState,d))return;
+    if(!allowed(flowDragState,e))return;
     e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect="move";
-    if(d.kind==="column"){for(const other of document.querySelectorAll(".flow-drop-before"))if(other!==node)other.classList.remove("flow-drop-before");for(const other of document.querySelectorAll(".flow-drop-after"))if(other!==node)other.classList.remove("flow-drop-after");}
-    const pos=getPosition(e);node.classList.toggle("flow-drop-before",pos==="before");node.classList.toggle("flow-drop-after",pos==="after");
+    flowClearDropIndicators(node);
+    const into=groupDrop(flowDragState),pos=into?"after":getPosition(e);
+    node.classList.toggle("flow-drop-group",into);
+    node.classList.toggle("flow-drop-before",!into&&pos==="before");node.classList.toggle("flow-drop-after",!into&&pos==="after");
   });
   node.addEventListener("dragleave",e=>{
-    if(!node.contains(e.relatedTarget)){node.classList.remove("flow-drop-before","flow-drop-after");}
+    if(!node.contains(e.relatedTarget)){node.classList.remove("flow-drop-before","flow-drop-after","flow-drop-group");}
   });
   node.addEventListener("drop",e=>{
-    const source=flowDragState;if(!flowCompatible(source,d))return;
-    e.preventDefault();e.stopPropagation();const pos=getPosition(e);flowClearDrag();performFlowMove(source,d,pos);
+    const source=flowDragState;if(!allowed(source,e))return;
+    e.preventDefault();e.stopPropagation();const pos=groupDrop(source)?"after":getPosition(e);flowClearDrag();performFlowMove(source,d,pos);
   });
 }
 function renderFlowTabs(){
@@ -1201,14 +1256,29 @@ function renderWorkspaceHomeOrBoard(project){
   if(visible.length&&!rows.length)list.appendChild(element("div","workspace-project-no-results","Geen projecten of groepen gevonden."));
   return false;
 }
+// Only display preferences persist; search text and scroll offset are private to the current session/user.
+const myWorkViews=new Map();
+function myWorkView(user=currentUser){
+  if(!myWorkViews.has(user))myWorkViews.set(user,{query:"",scroll:0});
+  return myWorkViews.get(user);
+}
+function saveMyWorkCollapsed(config,value){
+  const had=Object.hasOwn(config,"myWorkCollapsed"),old=config.myWorkCollapsed;
+  if(old===value)return true;
+  config.myWorkCollapsed=value;
+  if(saveHome())return true;
+  if(had)config.myWorkCollapsed=old;else delete config.myWorkCollapsed;
+  return false;
+}
 function renderMyWorkWidget(body,data,config){
   const bar=element("div","mywork-widget-toolbar");
   const filters=[["open","Open"],["today","Vandaag"],["late","Te laat"],["done","Afgerond"],["all","Alles"]];
-  const filter=premiumSelect("mywork-widget-filter",filters,config.myWorkFilter||"open");
-  const query=element("input");query.type="search";query.placeholder="Zoek mijn taken en subtaken…";query.setAttribute("aria-label","Zoek mijn taken");
+  const filter=premiumSelect("mywork-widget-filter",filters,config.myWorkFilter||"open");filter.setAttribute("aria-label","Filter Mijn werk");
+  const view=myWorkView(),query=element("input");query.type="search";query.placeholder="Zoek mijn taken en subtaken…";query.setAttribute("aria-label","Zoek mijn taken");query.value=view.query;
   bar.append(query,filter);body.appendChild(bar);
-  const list=element("div","mywork-widget-list");body.appendChild(list);
-  let expanded=false;
+  const list=element("div","mywork-widget-list");list.tabIndex=0;list.setAttribute("role","region");list.setAttribute("aria-label","Scrollbare lijst Mijn werk");body.appendChild(list);
+  const footer=element("div","mywork-widget-footer"),count=element("small","mywork-widget-count"),hint=element("small","mywork-widget-scroll-hint","Scroll voor meer");count.setAttribute("aria-live","polite");footer.append(count,hint);body.appendChild(footer);
+  list.addEventListener("scroll",()=>{if(!body.hidden)view.scroll=list.scrollTop||0;});
   const paint=()=>{
     list.replaceChildren();const q=query.value.trim().toLowerCase();
     const rows=data.mine.filter(({project,task,rootTask=task})=>{
@@ -1216,8 +1286,10 @@ function renderMyWorkWidget(body,data,config){
       const allowed=filter.value==="all"||(filter.value==="open"?task.status!=="done":filter.value==="done"?task.status==="done":filter.value==="today"?status==="today":status==="overdue");
       return allowed&&[project.name,rootTask.group,rootTask.name,task.name].join(" ").toLowerCase().includes(q);
     }).sort((a,b)=>(a.task.date||"9999").localeCompare(b.task.date||"9999"));
-    if(!rows.length){homeEmpty(list,"Geen taken in deze selectie.");return;}
-    rows.slice(0,expanded?rows.length:8).forEach(({project,task,rootTask=task})=>{
+    count.textContent=rows.length+" "+(rows.length===1?"taak of subtaak":"(sub)taken");hint.hidden=rows.length<=6;
+    if(!rows.length){homeEmpty(list,"Geen taken in deze selectie.");list.scrollTop=0;view.scroll=0;return;}
+    const rememberedScroll=view.scroll;
+    rows.forEach(({project,task,rootTask=task})=>{
       const row=element("div","home-mywork-row");
       const check=actionButton(task.status==="done"?"✓":"",()=>v113ToggleHomeStatus(project,rootTask,task),"premium-check"+(task.status==="done"?" checked":""));check.setAttribute("aria-label",(task.status==="done"?"Heropen ":"Rond af ")+task.name);
       const button=actionButton("",()=>v113OpenHomeNode(project,task,rootTask),"home-mywork-link");
@@ -1225,13 +1297,19 @@ function renderMyWorkWidget(body,data,config){
       const due=deadlineInfo(task);button.append(info,element("span","home-deadline home-deadline-"+due.type,due.label));
       row.append(check,button);list.appendChild(row);
     });
-    if(rows.length>8)list.appendChild(actionButton(expanded?"Minder tonen":"Alle "+rows.length+" taken tonen",()=>{expanded=!expanded;paint();},"home-text-link"));
+    list.scrollTop=rememberedScroll;
   };
-  filter.addEventListener("change",()=>{config.myWorkFilter=filter.value;saveHome();expanded=false;paint();});
-  query.addEventListener("input",()=>{expanded=false;paint();});paint();
+  filter.addEventListener("change",()=>{
+    const had=Object.hasOwn(config,"myWorkFilter"),old=config.myWorkFilter;
+    config.myWorkFilter=filter.value;
+    if(!saveHome()){if(had)config.myWorkFilter=old;else delete config.myWorkFilter;filter.value=old||"open";return;}
+    view.scroll=0;paint();
+  });
+  query.addEventListener("input",()=>{view.query=query.value;view.scroll=0;paint();});paint();
 }
 function openMyWorkWidget(){
-  const c=homeConfig();if(!c.widgets.some(w=>w.id==="tasks")){c.widgets.unshift({id:"tasks",wide:true});saveHome();}
+  const c=homeConfig();if(!c.widgets.some(w=>w.id==="tasks")){const prior=c.widgets;c.widgets=[{id:"tasks",wide:true},...prior];if(!saveHome())c.widgets=prior;}
+  if(c.myWorkCollapsed===true)saveMyWorkCollapsed(c,false);
   goHome();
   const card=Array.from(document.querySelectorAll(".home-widget")).find(n=>n.dataset.widgetId==="tasks");
   if(card?.scrollIntoView)card.scrollIntoView({block:"start",behavior:"smooth"});
@@ -3799,10 +3877,21 @@ function v115OpsMoveDialog(source,task,user=currentUser){
  };
  footer.append(actionButton("Annuleren",()=>dialog.close()),submit);dialog.append(search,list,groupList,notice,footer);search.addEventListener("input",paint);dialog.addEventListener("close",()=>dialog.remove(),{once:true});paint();dialog.showModal();search.focus();
 }
+function flowTaskGroupDialog(project,task,user=currentUser){
+ if(!v115OpsAllowed(project,task,user))return;
+ const dialog=siteDialog("Naar een andere groep",task.name+" · Subitems, updates en bestanden gaan mee.","↕");
+ const list=element("div","calm-menu");
+ for(const group of project.groups.filter(g=>g!==task.group)){
+  const b=actionButton(group,()=>{if(flowMoveTaskWithinProject(project,task,group,null,"after",user)){dialog.close();if(document.getElementById("task-dialog").open)renderDetail();}},"calm-menu-option");list.appendChild(b);
+ }
+ const footer=element("div","delete-confirm-footer");footer.appendChild(actionButton("Annuleren",()=>dialog.close(),"small-button"));dialog.append(list,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
 function v115OpsMenu(project,task,user=currentUser){
  if(!v115OpsAllowed(project,task,user))return;const dialog=siteDialog("Taakopties",task.name,"⋯");dialog.classList.add("v115-ops-menu");
  const choices=element("div","workspace-menu-actions");const add=(label,help,callback)=>{const b=actionButton("",()=>{dialog.close();callback();},"workspace-menu-option v115-ops-menu-item");b.append(element("strong","",label),element("small","muted",help));choices.append(b);};
- add("Dupliceren","Maak een zelfstandige kopie als nieuwe taak.",()=>v115OpsDuplicateDialog(project,task,user));add("Naar ander project verplaatsen","Behoud inhoud en koppelingen binnen dezelfde werkruimte.",()=>v115OpsMoveDialog(project,task,user));
+ add("Dupliceren","Maak een zelfstandige kopie als nieuwe taak.",()=>v115OpsDuplicateDialog(project,task,user));
+ if(project.groups.length>1)add("Naar andere groep verplaatsen","Verplaats de volledige taak binnen dit project.",()=>flowTaskGroupDialog(project,task,user));
+ add("Naar ander project verplaatsen","Behoud inhoud en koppelingen binnen dezelfde werkruimte.",()=>v115OpsMoveDialog(project,task,user));
  const del=actionButton("",()=>{dialog.close();if(v115OpsAllowed(project,task,user))v115DeleteTask(project,task);},"workspace-menu-option workspace-menu-danger v115-ops-menu-item");del.append(element("strong","","Naar prullenbak"),element("small","muted","Herstelbaar inclusief subtaken, updates en bestanden."));choices.append(del);
  const footer=element("div","delete-confirm-footer");footer.append(actionButton("Sluiten",()=>dialog.close()));dialog.append(choices,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }

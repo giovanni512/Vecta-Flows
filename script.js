@@ -246,7 +246,8 @@ for(const task of tasks)groups.get(task.group)?.push(task);
 project.groups.forEach((group, index) => {
 const members = groups.get(group)||[];
 if (!members.length && activeView === "archive") return;
-if (!members.length && (document.getElementById("search").value.trim() || premiumHasFilters())) return;
+const noFilteredMembers=!members.length&&(document.getElementById("search").value.trim()||premiumHasFilters());
+if(noFilteredMembers&&(!tasks.length||activeView==="archive"))return;
 const color = groupColors[index % groupColors.length];
 const key = project.id + "|" + group;
 const collapsed = collapsedGroups.has(key);
@@ -281,8 +282,9 @@ gear.title="Groepsopties";gear.setAttribute("aria-label","Opties voor groep "+gr
 cell.appendChild(header);
 headingRow.appendChild(cell);
 list.appendChild(headingRow);
-if (collapsed) return;
+if (collapsed||noFilteredMembers) return;
 const columns = element("tr", "group-columns");
+if(activeView!=="archive")flowDropTarget(columns,{kind:"group",projectId:project.id,id:group},false,true);
 columns.style.setProperty("--group-color", color);
 visibleColumns.forEach(([key, title]) => {
 const col = element("th");
@@ -305,11 +307,14 @@ const rows = addRow(task);
 (Array.isArray(rows) ? rows : [rows]).forEach(row => {
 if(row.children.length===8&&row.v113Node){const cells=Array.from(row.children);row.replaceChildren(...visibleColumns.map(([key])=>{const custom=columnsByKey.get(key);return custom?v113ColumnCell(project,task,row.v113Node,custom):cells[tableColumns.findIndex(([k])=>k===key)];}));}
 row.style.setProperty("--group-color", color);
+// A main task dropped on nested rows moves into that group; nested reordering keeps its own handler.
+if(activeView!=="archive"&&!row.classList.contains("main-task-row"))flowDropTarget(row,{kind:"group",projectId:project.id,id:group},false,true);
 list.appendChild(row);
 });
 });
-if (activeView !== "archive") list.appendChild(createGroupTaskRow(group, color));
+if (activeView !== "archive"){const add=createGroupTaskRow(group,color);flowDropTarget(add,{kind:"group",projectId:project.id,id:group},false,true);list.appendChild(add);}
 const gap = element("tr", "group-gap");
+if(activeView!=="archive")flowDropTarget(gap,{kind:"group",projectId:project.id,id:group},false,true);
 const gapCell = element("td");
 gapCell.colSpan = boardColumnCount();
 gap.appendChild(gapCell);

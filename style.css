@@ -2089,3 +2089,33 @@ details.v113-detail-custom[open]>.flows-extra-fields-summary::before{transform:r
 .kanban-card .subitem>.status-palette-button{grid-column:1/3;grid-row:2;}
 .kanban-card .subitem>.subitem-deadline{grid-column:1/3;grid-row:3;}
 .kanban-card .subitem>.delete{grid-column:2;grid-row:1;}
+
+/* Vecta Flows 1.15.1: reliable, clearly marked cross-group task drops. */
+#table-view .main-task-row .task-title-cell .flow-grip{width:24px;min-width:24px;height:30px;font-size:17px;opacity:.72;color:#69836d}
+#table-view .main-task-row:hover .task-title-cell .flow-grip,#table-view .main-task-row .flow-grip:focus-visible,#table-view .main-task-row .flow-grip.flow-dragging{opacity:1;color:#246242}
+body.flow-task-drag-active #table-view .group-title{border-radius:5px;}
+body.flow-task-drag-active #table-view .group-heading .group-title::after{content:"Sleep taak naar groep";color:#778b79;font-size:10px;font-weight:500;white-space:nowrap;margin-left:4px;}
+#table-view .flow-drop-group td,#table-view .flow-drop-group th{background:#e8f4eb!important;box-shadow:inset 0 2px #37875b,inset 0 -2px #37875b!important}
+#table-view .group-heading.flow-drop-group .group-title{background:#e8f4eb!important;outline:2px solid #37875b;outline-offset:1px;}
+body.flow-task-drag-active #table-view .group-heading.flow-drop-group .group-title::after{content:"Loslaten om taak te verplaatsen";color:#246242;}
+#table-view .inline-add-row.flow-drop-group .inline-task-form{background:#e8f4eb;}
+@media(max-width:760px){body.flow-task-drag-active #table-view .group-heading .group-title::after{content:none}}
+
+/* Vecta Flows 1.15.2 · Mijn werk remains a bounded, personal Home widget. */
+.home-mywork-widget{align-self:start;}
+.home-mywork-widget .home-widget-heading{align-items:center;}
+.home-mywork-widget .home-widget-label{min-width:0;flex:1;flex-wrap:wrap;gap:7px;}
+.mywork-header-count{color:#607365;font-size:11px;font-weight:600;white-space:nowrap;background:#f2f6f2;border:1px solid #e3ebe3;border-radius:4px;padding:3px 6px;}
+.mywork-collapse{flex:none;display:grid;place-items:center;min-width:30px;width:30px;height:30px;line-height:1;font-size:17px;font-weight:600;color:#526b59;background:#fff;border:1px solid #dfe7df;border-radius:5px;padding:0;cursor:pointer;}
+.mywork-collapse:hover,.mywork-collapse:focus-visible{background:#edf4ee;color:#215b38;border-color:#cddfcf;}
+.mywork-collapsed{padding-block:12px;}
+.mywork-widget-list{min-width:0;max-height:336px;max-height:clamp(210px,43vh,336px);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#b7c9ba #f5f8f5;scrollbar-gutter:stable;padding-right:6px;border-bottom:1px solid #e7ece7;}
+.mywork-widget-list:focus-visible{outline:2px solid #90b99a;outline-offset:3px;border-radius:4px;}
+.mywork-widget-list .home-mywork-row{min-height:48px;box-sizing:border-box;}
+.mywork-widget-list .premium-check{flex:none;min-width:22px;}
+.mywork-widget-list .home-mywork-link{min-width:0;}
+.mywork-widget-list .home-row-info strong,.mywork-widget-list .home-row-info small{overflow-wrap:anywhere;}
+.mywork-widget-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;color:#6b7b70;padding-top:8px;font-size:11px;}
+.mywork-widget-count,.mywork-widget-scroll-hint{font-size:11px;}
+.mywork-widget-scroll-hint{color:#607365;}
+@media(max-width:760px){.mywork-widget-list{max-height:300px;max-height:clamp(200px,43dvh,300px);}}
