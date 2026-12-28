@@ -93,6 +93,7 @@ if (!Array.isArray(parent.subitems)) parent.subitems = [];
 parent.subitems.forEach(item => {
 if (typeof item.status !== "string") item.status = item.done ? "done" : "todo";
 if (!Array.isArray(item.comments)) item.comments = [];
+if(typeof item.date!=="string")item.date="";
 item.done = item.status === "done";
 normalizeSubitems(item);
 });
@@ -122,17 +123,20 @@ function addSubitem(parent, rawName) {
 const name = rawName.trim();
 if (!name) return false;
 if (!Array.isArray(parent.subitems)) parent.subitems = [];
-parent.subitems.push({ id: newId(), name, status: "todo", done: false, comments: [], subitems: [] });
-if (!saveProjects()) { parent.subitems.pop(); return false; }
+const context=findNodeContext(parent),snapshot=context?treeStatusSnapshot(context.task):null;
+parent.subitems.push({ id: newId(), name, status: "todo", done: false, date:"", comments: [], subitems: [] });
+if(context)reconcileAncestors(context.project,context.task,parent,true);
+if (!saveProjects()) { parent.subitems.pop();if(snapshot)restoreTreeStatus(snapshot); return false; }
 expandedTasks.add(parent.id);
 return true;
 }
 async function removeNestedItem(parent, item) {
 const count = flattenSubitems(item).length;
 if (!await confirmDelete("Subitem verwijderen?", "‘" + item.name + "’ wordt definitief verwijderd, inclusief opmerkingen en " + count + " onderliggende subitems.")) return false;
-const previous = parent.subitems;
+const previous = parent.subitems;const context=findNodeContext(parent),snapshot=context?treeStatusSnapshot(context.task):null;
 parent.subitems = previous.filter(sub => sub.id !== item.id);
-if (!saveProjects()) { parent.subitems = previous; return false; }
+if(context)reconcileAncestors(context.project,context.task,parent,true);
+if (!saveProjects()) { parent.subitems = previous;if(snapshot)restoreTreeStatus(snapshot); return false; }
 return true;
 }
 function prepareProjects(data) {
@@ -293,6 +297,7 @@ const button = actionButton(text, () => renameColumn(key, title), "column-name")
 button.title = "Klik om kolomtitel te wijzigen";
 col.appendChild(button);
 } else col.textContent = text;
+if(activeView!=="archive")col.appendChild(makeColumnResize(key,text||"Acties"));
 columns.appendChild(col);
 });
 list.appendChild(columns);
@@ -327,6 +332,7 @@ function taskDetailButton(task) {
 return actionButton("↗ Details", () => openTask(task.id), "detail-link");
 }
 const workspaceKey = "vecta-flows-workspaces-v1";
+let workspaceReadSnapshot=localStorage.getItem(workspaceKey);
 const standardWorkspace = { id:"ws-standard", name:"Algemene werkruimte", owner:demoUsers[0], visibility:"shared", members:[] };
 let workspaces=[{...standardWorkspace}];
 let activeWorkspaceId=standardWorkspace.id;
@@ -397,7 +403,7 @@ if(changed)saveProjects();
 }
 function workspaceState(){return {permissionsVersion:2,workspaces,activeWorkspaceId,activeProjectId,expandedIds:[...expandedWorkspaces]};}
 function saveWorkspaceState(){
-try{localStorage.setItem(workspaceKey,JSON.stringify(workspaceState()));return true;}
+try{const next=JSON.stringify(workspaceState());if(localStorage.getItem(workspaceKey)!==workspaceReadSnapshot){if(next!==workspaceReadSnapshot)warnStale();return false;}localStorage.setItem(workspaceKey,next);workspaceReadSnapshot=next;return true;}
 catch{showSiteNotice("Werkruimte-instellingen konden niet worden opgeslagen.");return false;}
 }
 function ensureAccessibleProject(){
@@ -663,9 +669,10 @@ const cell = element("div", "calendar-day");
 if (day.getMonth() !== calendarMonth.getMonth()) cell.classList.add("outside");
 if (dateKey(day) === today) cell.classList.add("current");
 cell.appendChild(element("span", "calendar-number", String(day.getDate())));
-tasks.filter(task => task.date === dateKey(day)).forEach(task => {
-cell.appendChild(actionButton(task.name, () => openTask(task.id),
-"calendar-task " + deadlineInfo(task).type));
+tasks.forEach(task=>{
+  const key=dateKey(day),filter=document.getElementById("deadline-filter").value;
+  if(task.date===key&&deadlineMatches(task,filter))cell.appendChild(actionButton(task.name,()=>openTask(task.id),"calendar-task "+deadlineInfo(task).type));
+  flattenSubitems(task).filter(item=>item.date===key&&deadlineMatches(item,filter)).forEach(item=>{const b=actionButton("↳ "+item.name,()=>openSubitem(task,item),"calendar-task calendar-subitem "+deadlineInfo(item).type);b.title=task.name+" / "+item.name;cell.appendChild(b);});
 });
 grid.appendChild(cell);
 }
@@ -679,7 +686,7 @@ function appendMentions(container, text) {
 const parts = text.split(/(@[\p{L}\p{N}_-]+)/gu);
 parts.forEach(part => {
 if (part.startsWith("@") && getMentions(part).length) {
-container.appendChild(element("span", "mention", part));
+container.appendChild(element("span", "mention", part.slice(1)));
 } else {
 container.appendChild(document.createTextNode(part));
 }
@@ -775,18 +782,10 @@ box.appendChild(controls);
 files.appendChild(box);
 });
 if (!task.archived) {
-const upload = element("input");
-upload.type = "file";
-upload.setAttribute("aria-label", "Bestand toevoegen");
-upload.addEventListener("change", async () => {
-const file = upload.files[0];
-if (file) await attachFile(task, file);
-upload.value = "";
-});
-files.appendChild(upload);
+files.appendChild(createUploadDropzone(task));
 }
 content.appendChild(files);
-const comments = detailSection("Opmerkingen (" + task.comments.length + ")");
+const comments = detailSection("Updates (" + task.comments.length + ")");comments.classList.add("task-updates-section");
 [...task.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach(comment => {
 const box = element("article", "comment-card");
 const meta = element("div", "comment-meta");
@@ -818,6 +817,7 @@ task.comments.pop();
 return;
 }
 renderDetail();
+renderTasks();
 renderNotifications();
 });
 comments.appendChild(form);
@@ -843,7 +843,7 @@ reader.onerror = reject;
 reader.readAsDataURL(file);
 });
 const stillThere = findTask(task.id);
-if (!stillThere || stillThere.task !== task || task.archived) return;
+if (!stillThere || stillThere.task !== task || task.archived || currentUser!==author) return false;
 if (totalFileBytes() + file.size > maxAttachments) {
 showSiteNotice("De lokale bijlagenlimiet is bereikt.");
 return;
@@ -852,8 +852,9 @@ task.attachments.push({
 id: newId(), name: file.name, size: file.size, type: file.type || "application/octet-stream",
 createdAt: new Date().toISOString(), author, data
 });
-if (!saveProjects()) task.attachments.pop();
+if (!saveProjects()) {task.attachments.pop();return false;}
 if (detailTaskId === task.id) renderDetail();
+return true;
 } catch (error) {
 showSiteNotice("Het bestand kon niet worden gelezen.");
 }
@@ -888,7 +889,7 @@ setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 const expandedSubComments = new Set();
 function makeSubComments(task, item, locked) {
-const section = element("details", "subcomment-panel");
+const section = element("details", "subcomment-panel");section.dataset.subitemId=item.id;
 section.open = expandedSubComments.has(item.id);
 section.addEventListener("toggle", () => {
 if (section.open) expandedSubComments.add(item.id);
@@ -1017,6 +1018,7 @@ Array.isArray(items) && depth <= 30 && items.every(item =>
 item && unique(item.id) && str(item.name) && typeof item.done === "boolean" &&
 (item.status === undefined || ["todo", "working", "done", "blocked"].includes(item.status) ||
 (project.steps || []).some(step => step.id === item.status)) &&
+(item.date === undefined || str(item.date)) &&
 (item.comments === undefined || (Array.isArray(item.comments) && item.comments.every(comment =>
 comment && unique(comment.id) && str(comment.author) && str(comment.createdAt) &&
 str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(str)))) &&
@@ -1049,8 +1051,9 @@ try {
 const data = JSON.parse(await file.text());
 if (!validBackup(data)) { showSiteNotice("Dit is geen geldige Vecta Flows-back-up."); return; }
 if (!await confirmSite("Back-up importeren?", "De back-up vervangt alle huidige lokale projecten. Maak zo nodig eerst een export.", "Vervangen", true)) return;
+if(!canWriteProjects())return;
 const incoming = prepareProjects(data.projects);
-localStorage.setItem(storageKey, JSON.stringify(incoming));
+const next=JSON.stringify(incoming);localStorage.setItem(storageKey,next);projectReadSnapshot=next;
 projects = incoming;
 resetPremiumHistory();
 if(data.homeSettings && typeof data.homeSettings==="object" && !Array.isArray(data.homeSettings)){
@@ -1151,6 +1154,7 @@ event.target.value = "";
 });
 }
 let projectLoadError = false;
+let projectReadSnapshot=null;
 const storageKey = "vecta-flows-v1";
 const statusOptions = [
 ["todo", "Te doen"],
@@ -1166,7 +1170,7 @@ const priorityOptions = [
 ];
 function loadProjects() {
 try {
-const raw=localStorage.getItem(storageKey);
+const raw=localStorage.getItem(storageKey);projectReadSnapshot=raw;
 if(raw===null)return [];
 const saved=JSON.parse(raw);
 if(Array.isArray(saved))return saved;
@@ -1188,16 +1192,17 @@ if (typeof task.archived !== "boolean") task.archived = false;
 });
 });
 function saveProjects() {
+if(!canWriteProjects())return false;
 const staged = stagePremiumHistory();
 try {
-localStorage.setItem(storageKey, JSON.stringify(projects));
+const next=JSON.stringify(projects);localStorage.setItem(storageKey,next);projectReadSnapshot=next;
 } catch (error) {
 staged.rollback();
 showSiteNotice("Opslaan is niet gelukt. Maak een back-up en controleer de vrije browseropslag.");
 return false;
 }
 staged.commit();
-refreshWorkspaceProjectMetrics();
+refreshWorkspaceProjectMetrics();updateBoardTitleMetrics();
 if (!homeMode && !premiumMode) renderWorkspaceOverview();
 return true;
 }
@@ -1316,6 +1321,7 @@ saveProjects();
 return input;
 }
 function makeSelect(task, field, options) {
+if(field==="status")return statusPalette(findTask(task.id)?.project||getProject(),task);
 const select = document.createElement("select");
 select.setAttribute("aria-label", field === "status" ? "Status" : "Prioriteit");
 options.forEach(([value, label]) => {
@@ -1386,24 +1392,9 @@ const block = element("div", "subitem-block");
 const row = element("div", "subitem");
 const name = makeInput(item, "name", "text", "Naam subitem");
 name.disabled = locked;
-const status = element("select");
-status.setAttribute("aria-label", "Status subitem");
-status.disabled = locked;
-stepOptions(getProject()).forEach(([value, label]) => {
-const option = element("option", "", label);
-option.value = value;
-status.appendChild(option);
-});
-status.value = item.status;
-status.className = "status " + stepClass(item.status);
-row.classList.toggle("checked", item.done);
-status.addEventListener("change", () => {
-item.status = status.value;
-item.done = item.status === "done";
-saveProjects();
-refreshSubtree(task);
-});
-row.append(name, status);
+const status=statusPalette(findTask(task.id)?.project||getProject(),item,task);status.disabled=locked;
+row.classList.toggle("checked",item.done);
+row.append(name,status,makeSubitemDeadline(task,item,locked));
 if (!locked) row.appendChild(actionButton("×", async () => {
 if (await removeNestedItem(parent, item)) refreshSubtree(task);
 }, "delete"));
@@ -1480,11 +1471,7 @@ const combined = [task.name, ...taskOwners(task), ...flattenSubitems(task).map(i
 .join(" ").toLowerCase();
 if (!combined.includes(search) || !premiumTaskMatches(task)) return false;
 if (inArchive || filter === "all") return true;
-const info = deadlineInfo(task);
-if (filter === "soon") {
-return info.type === "today" || info.type === "soon";
-}
-return info.type === filter;
+return deadlineMatches(task,filter)||(filter!=="none"&&flattenSubitems(task).some(item=>deadlineMatches(item,filter)));
 });
 return sortPremiumTasks(result, document.getElementById("premium-sort").value);
 }
@@ -1528,25 +1515,7 @@ expandSubitemPath(task, item.id);
 expandedSubComments.add(item.id);
 openTask(task.id);
 }
-function subitemStatus(task, item) {
-const status = element("select");
-status.className = "status " + stepClass(item.status);
-status.disabled = task.archived;
-status.setAttribute("aria-label", "Status subitem");
-stepOptions(getProject()).forEach(([id, label]) => {
-const option = element("option", "", label);
-option.value = id;
-status.appendChild(option);
-});
-status.value = item.status;
-status.addEventListener("change", () => {
-item.status = status.value;
-item.done = item.status === "done";
-saveProjects();
-renderTasks();
-});
-return status;
-}
+function subitemStatus(task,item){return statusPalette(getProject(),item,task);}
 function renderSubRows(task, parent = task, depth = 1) {
 const rows = [];
 (parent.subitems || []).forEach(item => {
@@ -1570,12 +1539,12 @@ const name = makeInput(item, "name", "text", "Naam subitem");
 name.disabled = task.archived;
 title.appendChild(name);
 if (hasChildren) title.appendChild(element("span", "subitem-count", String(flattenSubitems(item).length)));
-if(compactBoardEnabled()&&item.comments.length){const b=actionButton("💬"+item.comments.length,()=>openSubitem(task,item),"compact-detail-indicator");b.title="Subitemopmerkingen";title.appendChild(b);}
+title.appendChild(updateButton(task,item));
 addCell(row, title);
 addCell(row, element("span", "muted", depth > 1 ? "Niveau " + depth : "Subitem"));
 addCell(row, subitemStatus(task, item));
 addCell(row, element("span", "muted", "–"));
-addCell(row, element("span", "muted", "–"));
+addCell(row, makeSubitemDeadline(task,item,task.archived));
 addCell(row, element("span", "muted", "–"));
 addCell(row, actionButton("💬 " + item.comments.length, () => openSubitem(task, item), "counter-button"));
 if (!task.archived) {
@@ -1626,11 +1595,9 @@ name.disabled = task.archived;
 const count = actionButton(String(flattenSubitems(task).length), () => toggle.click(), "subitem-count");
 count.title = "Subitems";
 if(!task.archived){const desc={kind:"task",projectId:getProject().id,id:task.id};title.appendChild(flowGrip(desc,"Taak "+task.name));flowDropTarget(row,desc);}
-title.append(toggle, name, count, actionButton("↗", () => openTask(task.id), "open-task-icon"));
-if(compactBoardEnabled()&&(task.attachments.length||task.comments.length)){
-const detail=actionButton((task.attachments.length?"📎"+task.attachments.length+" ":"")+(task.comments.length?"💬"+task.comments.length:""),()=>openTask(task.id),"compact-detail-indicator");
-detail.title="Bestanden en opmerkingen";title.appendChild(detail);
-}
+title.append(toggle, name, count, updateButton(task), actionButton("↗", () => openTask(task.id), "open-task-icon"));
+if(compactBoardEnabled()&&task.attachments.length){const detail=actionButton("📎"+task.attachments.length,()=>openTask(task.id),"compact-detail-indicator");detail.title="Bestanden";title.appendChild(detail);}
+wireFileDrop(row,task);
 addCell(row, title);
 addCell(row, makePeople(task));
 addCell(row, makeStatusRollup(task));
@@ -1654,7 +1621,7 @@ return rows;
 function makeCard(task) {
 const card = document.createElement("article");
 card.className = "kanban-card";
-card.draggable = true;
+card.draggable = true;wireFileDrop(card,task);
 card.addEventListener("dragstart", event => {
 event.dataTransfer.setData("text/plain", task.id);
 event.dataTransfer.effectAllowed = "move";
@@ -1674,7 +1641,7 @@ makeSelect(task, "status", stepOptions(getProject())),
 makeSelect(task, "priority", priorityOptions)
 );
 card.append(name, ownerLabel, owner, deadlineLabel, makeDeadline(task),
-controls, taskDetailButton(task), element("p", "muted", task.group), makeSubitems(task), makeActions(task));
+controls, updateButton(task), taskDetailButton(task), element("p", "muted", task.group), makeSubitems(task), makeActions(task));
 return card;
 }
 function renderKanban(tasks) {
@@ -1711,9 +1678,7 @@ column.classList.remove("drag-over");
 const id = event.dataTransfer.getData("text/plain");
 const task = getProject().tasks.find(item => item.id === id && !item.archived);
 if (!task) return;
-task.status = status;
-saveProjects();
-render();
+if(setHierarchyStatus(getProject(),task,task,status))render();
 });
 board.appendChild(column);
 });
@@ -1775,7 +1740,7 @@ renderPremiumNavigation();
 const heading=document.getElementById("project-title");
 const subtitle=document.getElementById("project-subtitle");
 if(homeMode){
-document.getElementById("workspace-location").textContent="Home";
+renderBreadcrumb();updateBoardTitleMetrics();
 heading.textContent="Home";heading.hidden=true;subtitle.hidden=true;
 document.getElementById("project-panel-parking").appendChild(document.getElementById("project-panel"));
 renderHome();renderNotifications();return;
@@ -1783,7 +1748,7 @@ renderHome();renderNotifications();return;
 const workspace=getWorkspace();
 heading.textContent=workspaceOpenProjectId&&project?project.name:workspace.name;heading.hidden=false;subtitle.hidden=false;
 subtitle.textContent="";subtitle.hidden=true;
-document.getElementById("workspace-location").textContent=workspaceOpenProjectId&&project?workspace.name+" / "+project.name:workspace.name;
+renderBreadcrumb(workspace,workspaceOpenProjectId&&project?project:null);updateBoardTitleMetrics();
 const badge=document.getElementById("workspace-access-badge");
 badge.textContent=workspace.visibility==="private"?"🔒 Privé · "+workspaceAudience(workspace).length+" gebruiker(s)":"● Gedeeld";
 badge.className="workspace-access-badge "+workspace.visibility;
@@ -1878,7 +1843,7 @@ try {
 if(projectLoadError)throw new Error("De bestaande gegevens konden niet worden gelezen. Wis je browseropslag niet; herstel eerst vanuit een geldige back-up.");
 initFeatures();
 initHome();
-initPremium();
+initPremium();initV111();
 resetPremiumHistory();
 document.getElementById("sidebar-search").addEventListener("input",event=>{sidebarQuery=event.target.value;renderProjects();});
 document.getElementById("workspace-project-search").addEventListener("input",event=>{workspaceProjectQuery=event.target.value;render();});
@@ -1892,4 +1857,48 @@ const heading=document.getElementById("project-title");
 if(heading){heading.hidden=false;heading.textContent="Vecta Flows - opstartfout";}
 const subtitle=document.getElementById("project-subtitle");
 if(subtitle){subtitle.hidden=false;subtitle.textContent=String(error.message||error);}
+}
+
+function canWriteProjects(){
+ if(localStorage.getItem(storageKey)===projectReadSnapshot&&localStorage.getItem(workspaceKey)===workspaceReadSnapshot)return true;
+ warnStale();return false;
+}
+
+function warnStale(){if(document.querySelector(".stale-data-dialog"))return;const dialog=siteDialog("Wijzigingen in een ander tabblad","Deze bewerking is niet opgeslagen om nieuwere gegevens te beschermen. Sluit andere bewerktabbladen en herlaad dit tabblad. Exporteer geen verouderde gegevens over je actuele back-up.","!");dialog.classList.add("stale-data-dialog");const footer=element("div","delete-confirm-footer");footer.append(actionButton("Sluiten",()=>dialog.close(),"small-button"),actionButton("Herlaad pagina",()=>{if(typeof location!=="undefined")location.reload();},"primary"));dialog.appendChild(footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();}
+
+function deadlineMatches(node,filter){if(filter==="all"||!filter)return true;const info=deadlineInfo(node);return filter==="soon"?["today","soon"].includes(info.type):info.type===filter;}
+function makeSubitemDeadline(task,item,locked){
+ const wrap=element("div","subitem-deadline");const input=element("input");input.type="date";input.value=item.date||"";input.disabled=locked;input.setAttribute("aria-label","Deadline subitem "+item.name);const badge=element("small","deadline-label "+deadlineInfo(item).type,deadlineInfo(item).label);
+ input.addEventListener("change",()=>{const old=item.date;item.date=input.value;if(!saveProjects()){item.date=old;input.value=old||"";return;}refreshSubtree(task);});
+ wrap.append(input,badge);return wrap;
+}
+function findNodeContext(node){
+ for(const project of projects){if(!canSeeProject(project))continue;for(const task of project.tasks){if(task===node||flattenSubitems(task).includes(node))return {project,task};}}
+ return null;
+}
+function treeStatusSnapshot(task){return [task,...flattenSubitems(task)].map(n=>({n,status:n.status,done:n.done,auto:n.autoCompletedFrom,previous:n.previousOpenStatus}));}
+function restoreTreeStatus(snapshot){for(const x of snapshot){x.n.status=x.status;for(const [key,value] of [["done",x.done],["autoCompletedFrom",x.auto],["previousOpenStatus",x.previous]]){if(value===undefined)delete x.n[key];else x.n[key]=value;}}}
+function nodePath(root,target){if(root===target)return [root];for(const child of root.subitems||[]){const result=nodePath(child,target);if(result)return [root,...result];}return null;}
+function reconcileAncestors(project,task,target,includeTarget=false){
+ const path=nodePath(task,target);if(!path)return;
+ const valid=id=>id!=="done"&&stepOptions(project).some(([k])=>k===id);
+ const ancestors=includeTarget?path:path.slice(0,-1);
+ for(const node of ancestors.reverse()){
+  const children=flattenSubitems(node);
+  const completed=children.length>0&&children.every(x=>x.status==="done");
+  if(completed&&node.status!=="done"){node.autoCompletedFrom=node.status;node.previousOpenStatus=node.status;node.status="done";if(Object.hasOwn(node,"done"))node.done=true;}
+  else if(!completed&&node.status==="done"&&node.autoCompletedFrom!==undefined){node.status=valid(node.autoCompletedFrom)?node.autoCompletedFrom:"working";delete node.autoCompletedFrom;delete node.previousOpenStatus;if(Object.hasOwn(node,"done"))node.done=false;}
+ }
+}
+function setHierarchyStatus(project,task,target,id){
+ if(!project||!canSeeProject(project)||task.archived||!nodePath(task,target)||!stepOptions(project).some(([key])=>key===id))return false;
+ const snapshot=treeStatusSnapshot(task);const old=target.status;
+ if(old===id)return true;
+ target.status=id;delete target.autoCompletedFrom;
+ if(id==="done")target.previousOpenStatus=old;else delete target.previousOpenStatus;
+ if(Object.hasOwn(target,"done"))target.done=id==="done";
+ reconcileAncestors(project,task,target);
+ if(!saveProjects()){restoreTreeStatus(snapshot);return false;}
+ if(old!==id&&task!==target&&task.status==="done"&&snapshot[0].status!=="done")flowToast("Alle subtaken afgerond · hoofdtaak automatisch afgerond.");
+ return true;
 }

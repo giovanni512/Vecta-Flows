@@ -20,6 +20,7 @@ let homeMode = true;
 let editingHome = false;
 let dragHomeId = null;
 let homeSettings = {};
+let homeReadSnapshot=localStorage.getItem(homeKey);
 try {
   const data = JSON.parse(localStorage.getItem(homeKey));
   if (data && typeof data === "object" && !Array.isArray(data)) homeSettings = data;
@@ -31,7 +32,7 @@ function homeConfig() {
   const raw = Array.isArray(config.widgets) ? config.widgets : homeDefault;
   const seen = new Set();
   config.widgets = raw.filter(item => item && Object.hasOwn(homeWidgets, item.id) && !seen.has(item.id) && seen.add(item.id))
-    .map(item => ({ id: item.id, wide: !!item.wide }));
+    .map(item => {const span=[3,4,6,12].includes(item.span)?item.span:item.wide?12:6;return {id:item.id,wide:span===12,span};});
   config.favorites = Array.isArray(config.favorites) ? [...new Set(config.favorites.filter(id => typeof id === "string"))] : [];
   config.notes = typeof config.notes === "string" ? config.notes.slice(0, 10000) : "";
   homeSettings[currentUser] = config;
@@ -40,7 +41,7 @@ function homeConfig() {
 function saveHome() {
   const indicator = document.getElementById("home-save-status");
   try {
-    localStorage.setItem(homeKey, JSON.stringify(homeSettings));
+    if(localStorage.getItem(homeKey)!==homeReadSnapshot){warnStale();return false;}const next=JSON.stringify(homeSettings);localStorage.setItem(homeKey,next);homeReadSnapshot=next;
     if (indicator) indicator.textContent = "Indeling opgeslagen";
     return true;
   } catch {
@@ -207,7 +208,7 @@ function renderHome() {
   const hour=now.getHours();
   document.getElementById("home-greeting").textContent=(hour<12?"Goedemorgen":hour<18?"Goedemiddag":"Goedenavond")+", "+currentUser+".";
   document.getElementById("home-date").textContent=now.toLocaleDateString("nl-NL",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
-  document.getElementById("home-edit").textContent=editingHome?"✓ Klaar":"⚙ Home indelen";
+  document.getElementById("home-edit").textContent=editingHome?"✓ Klaar":"✎ Indelen";
   document.getElementById("home-edit").setAttribute("aria-pressed",String(editingHome));
   document.getElementById("home-edit-tools").hidden=!editingHome;
   grid.classList.toggle("editing",editingHome);
@@ -215,7 +216,7 @@ function renderHome() {
   config.widgets.forEach((widget,index)=>{
     const def=homeWidgets[widget.id];
     const card=element("article","home-widget"+(widget.wide?" home-widget-wide":""));
-    card.dataset.widgetId=widget.id;
+    card.dataset.widgetId=widget.id;card.dataset.widgetSpan=String(widget.span||6);card.style.setProperty("--widget-span",widget.span||6);
     const header=element("div","home-widget-heading");
     const label=element("div","home-widget-label");
     label.append(element("span","home-widget-icon",def.icon),element("h3","",def.title));
@@ -232,10 +233,13 @@ function renderHome() {
       const up=actionButton("↑",()=>updateHomeWidgets(items=>{if(index>0)[items[index-1],items[index]]=[items[index],items[index-1]];}),"home-control");
       const down=actionButton("↓",()=>updateHomeWidgets(items=>{if(index<items.length-1)[items[index+1],items[index]]=[items[index],items[index+1]];}),"home-control");
       up.disabled=index===0;down.disabled=index===config.widgets.length-1;up.title="Naar boven";down.title="Naar beneden";
-      const size=actionButton(widget.wide?"½":"↔",()=>updateHomeWidgets(items=>{items[index].wide=!items[index].wide;}),"home-control");size.title=widget.wide?"Halve breedte":"Volledige breedte";
-      const hide=actionButton("×",()=>updateHomeWidgets(items=>items.splice(index,1)),"home-control home-control-hide");hide.title="Widget verbergen";
-      [up,down,size,hide].forEach(b=>b.setAttribute("aria-label",b.title));
-      controls.append(handle,up,down,size,hide);header.appendChild(controls);
+      const sizes=[3,4,6,12],pos=sizes.indexOf(widget.span||6);
+      const resize=direction=>updateHomeWidgets(items=>{const span=sizes[Math.max(0,Math.min(sizes.length-1,pos+direction))];items[index].span=span;items[index].wide=span===12;});
+      const smaller=actionButton("−",()=>resize(-1),"home-control");smaller.title="Widget smaller";smaller.disabled=pos===0;
+      const bigger=actionButton("+",()=>resize(1),"home-control");bigger.title="Widget breder";bigger.disabled=pos===sizes.length-1;
+      const hide=actionButton("⊖",()=>updateHomeWidgets(items=>items.splice(index,1)),"home-control home-control-hide");hide.title="Widget verwijderen uit Home";
+      [up,down,smaller,bigger,hide].forEach(b=>b.setAttribute("aria-label",b.title));
+      controls.append(handle,up,down,smaller,bigger,hide);header.appendChild(controls);
     }
     const body=element("div","home-widget-body");body.appendChild(element("p","home-widget-subtitle",def.subtitle));
     fillHomeWidget(body,widget.id,data,config);
@@ -498,7 +502,8 @@ function renderBoardColumns(){
   document.getElementById("table-view").classList.toggle("compact-board",compact);
   const group=document.getElementById("board-colgroup");
   group.replaceChildren();
-  visibleBoardColumns().forEach(([key])=>{group.appendChild(element("col","col-"+key));});
+  visibleBoardColumns().forEach(([key])=>{const col=element("col","col-"+key);col.dataset.columnKey=key;group.appendChild(col);});
+  applyColumnWidths();
 }
 function applySidebarPreference(){
   const collapsed=homeConfig().sidebarCollapsed===true;
@@ -1011,7 +1016,7 @@ function mentionComposer(input,project){
     matches.forEach((name,index)=>{
       const row=actionButton("",()=>pick(name),"mention-suggestion"+(index===cursor?" selected":""));
       row.id=results.id+"-"+index;row.setAttribute("role","option");row.setAttribute("aria-selected",String(index===cursor));
-      row.append(element("span","person-avatar",initials(name)),element("span","","@"+name));
+      row.append(element("span","person-avatar",initials(name)),element("span","",name));
       row.addEventListener("mousedown",e=>e.preventDefault());results.appendChild(row);
     });
     if(!matches.length){hide();return;}
@@ -1167,8 +1172,12 @@ function renderMyWorkWidget(body,data,config){
       const row=element("div","home-mywork-row");
       const check=actionButton(task.status==="done"?"✓":"",()=>{
         if(!canSeeProject(project)||task.archived)return;
-        const old=task.status;task.status=old==="done"?"todo":"done";
-        if(!saveProjects()){task.status=old;return;}renderHome();
+        const old=task.status,previous=task.previousOpenStatus,auto=task.autoCompletedFrom,valid=id=>stepOptions(project).some(([key])=>key===id)&&id!=="done";
+        if(old==="done"){task.status=valid(previous)?previous:"todo";delete task.previousOpenStatus;}
+        else{task.previousOpenStatus=old;task.status="done";}delete task.autoCompletedFrom;
+        if(!saveProjects()){task.status=old;if(auto!==undefined)task.autoCompletedFrom=auto;if(previous===undefined)delete task.previousOpenStatus;else task.previousOpenStatus=previous;return;}
+        const expected=task.status,user=currentUser;renderHome();
+        flowToast(expected==="done"?"Taak afgerond.":"Taak heropend.",()=>{if(currentUser!==user||!canSeeProject(project)||!project.tasks.includes(task)||task.status!==expected)return false;const before=task.previousOpenStatus;task.status=old;if(auto!==undefined)task.autoCompletedFrom=auto;else delete task.autoCompletedFrom;if(previous===undefined)delete task.previousOpenStatus;else task.previousOpenStatus=previous;if(!saveProjects()){task.status=expected;delete task.autoCompletedFrom;if(before===undefined)delete task.previousOpenStatus;else task.previousOpenStatus=before;return false;}renderHome();return true;});
       },"premium-check"+(task.status==="done"?" checked":""));check.setAttribute("aria-label",(task.status==="done"?"Heropen ":"Rond af ")+task.name);
       const button=actionButton("",()=>homeOpenBoard(project,task),"home-mywork-link");
       const info=element("span","home-row-info");info.append(element("strong","",task.name),element("small","",workspaceName(project.workspaceId)+" / "+project.name));
@@ -1362,4 +1371,82 @@ function renderIdeas(project){
   else toolbar.appendChild(actionButton("+ Groep",addGroup,"small-button"));
   root.appendChild(toolbar);
   if(mode==="brainstorm")renderBrainstorm(project,root);else renderMindmap(project,root);
+}
+
+// V1.11 — native inline navigation, status palette, direct updates, file drops and column sizing.
+function renderBreadcrumb(workspace=null,project=null){
+ const loc=document.getElementById("workspace-location"),brand=document.getElementById("breadcrumb-home");
+ brand.title="Naar Home";brand.setAttribute("aria-label","Vecta Flows Home");
+ loc.replaceChildren();
+ if(!workspace){loc.append(element("span","breadcrumb-current","Home"));return;}
+ if(!project){loc.append(element("span","breadcrumb-current",workspace.name));return;}
+ loc.append(actionButton(workspace.name,()=>switchWorkspace(workspace.id),"breadcrumb-link"),element("span","crumb-separator","›"),element("span","breadcrumb-current",project.name));
+}
+function updateBoardTitleMetrics(){
+ const project=getProject(),info=document.getElementById("board-context-progress"),gear=document.getElementById("board-context-settings");
+ const visible=!homeMode&&project&&workspaceOpenProjectId===project.id;
+ info.hidden=!visible;gear.hidden=!visible;
+ if(visible){const m=workspaceMetrics(project);info.textContent=m.tasks.length+" taken · "+m.done+" afgerond · "+m.progress+"%";}
+}
+const boardDefaultWidths={task:340,people:155,status:150,priority:120,deadline:165,files:100,comments:114,actions:84};
+const boardMinWidths={task:200,people:100,status:105,priority:92,deadline:130,files:70,comments:70,actions:74};
+function widthConfig(){
+ const config=homeConfig();if(!config.columnWidths||typeof config.columnWidths!=="object"||Array.isArray(config.columnWidths))config.columnWidths={};
+ const id=getProject()?.id;if(!id)return {};
+ if(!config.columnWidths[id]||typeof config.columnWidths[id]!=="object")config.columnWidths[id]={};
+ return config.columnWidths[id];
+}
+function columnWidth(key){const v=Number(widthConfig()[key]);return Number.isFinite(v)&&v>0?Math.max(boardMinWidths[key],Math.min(850,v)):boardDefaultWidths[key];}
+function applyColumnWidths(){
+ const group=document.getElementById("board-colgroup"),table=document.getElementById("task-list")?.parentNode;
+ if(!group||!table)return;
+ let total=0;for(const col of Array.from(group.children)){const w=columnWidth(col.dataset.columnKey);if(!w)continue;col.style.width=w+"px";total+=w;}
+ table.style.width=total+"px";table.style.minWidth=total+"px";
+}
+function makeColumnResize(key,label){
+ const handle=element("span","column-resize");handle.tabIndex=0;handle.setAttribute("role","separator");handle.setAttribute("aria-orientation","vertical");handle.setAttribute("aria-label","Breedte "+label+" aanpassen");handle.title="Sleep om de breedte aan te passen · dubbelklik voor standaard";
+ const set=(w,persist)=>{const widths=widthConfig();widths[key]=Math.max(boardMinWidths[key],Math.min(850,Math.round(w)));applyColumnWidths();handle.setAttribute("aria-valuenow",String(widths[key]));if(persist)saveHome();};
+ handle.setAttribute("aria-valuemin",String(boardMinWidths[key]));handle.setAttribute("aria-valuemax","850");handle.setAttribute("aria-valuenow",String(columnWidth(key)));
+ handle.addEventListener("pointerdown",e=>{if(e.button!==undefined&&e.button!==0)return;e.preventDefault();e.stopPropagation();const start=e.clientX,w=columnWidth(key);handle.setPointerCapture?.(e.pointerId);document.body.classList.add("resizing-columns");const move=ev=>set(w+ev.clientX-start,false);const end=()=>{handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",end);handle.removeEventListener("pointercancel",end);document.body.classList.remove("resizing-columns");saveHome();};handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",end);handle.addEventListener("pointercancel",end);});
+ handle.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();set(columnWidth(key)+(e.key==="ArrowLeft"?-12:12),true);}});
+ handle.addEventListener("dblclick",e=>{e.preventDefault();set(boardDefaultWidths[key],true);});return handle;
+}
+function statusPalette(project,target,parent=null){
+ const label=stepOptions(project).find(([key])=>key===target.status)?.[1]||target.status;
+ const button=actionButton(label,()=>openStatusPalette(project,target,parent),"status status-palette-button "+stepClass(target.status));
+ button.disabled=!!(parent?.archived||target.archived);button.setAttribute("aria-label","Status: "+label);button.setAttribute("aria-haspopup","dialog");return button;
+}
+function openStatusPalette(project,target,parent=null){
+ if(!project||!canSeeProject(project)||target.archived||parent?.archived)return;
+ const dialog=siteDialog("Status wijzigen","Kies een status voor "+target.name+".","◫");dialog.classList.add("status-palette-dialog");
+ const list=element("div","status-palette-list");
+ for(const [id,label] of stepOptions(project)){
+   const b=actionButton("",()=>{if(!canSeeProject(project))return;if(!setHierarchyStatus(project,parent||target,target,id))return;dialog.close();render();if(document.getElementById("task-dialog").open)renderDetail();},"status-palette-choice");
+   b.append(element("span","status-swatch "+stepClass(id),label),element("span","status-palette-check",target.status===id?"✓":""));b.setAttribute("aria-pressed",String(target.status===id));list.appendChild(b);
+ }
+ const footer=element("div","delete-confirm-footer");footer.append(actionButton("✎ Opties bewerken",()=>{dialog.close();openStepManager(project);},"small-button"),actionButton("Sluiten",()=>dialog.close(),"small-button"));dialog.append(list,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
+function updateButton(task,item=null){
+ const count=(item||task).comments.length;
+ const b=actionButton("",()=>{if(item){openSubitem(task,item);}else openTask(task.id);const area=item?Array.from(document.querySelectorAll(".subcomment-panel")).find(x=>x.dataset.subitemId===item.id):document.querySelector(".task-updates-section");if(area){area.scrollIntoView?.({behavior:"smooth",block:"start"});area.querySelector("textarea")?.focus();}},"task-update-bubble"+(count?" has-updates":""));
+ const icon=element("span","task-update-icon","");icon.textContent="";icon.setAttribute("aria-hidden","true");b.append(icon,element("span","task-update-count",count?String(count):""));b.title=count+" updates bekijken of toevoegen";b.setAttribute("aria-label",b.title);return b;
+}
+function isFileDrag(e){return Array.from(e.dataTransfer?.types||[]).includes("Files")||!!e.dataTransfer?.files?.length;}
+function wireFileDrop(node,task){
+ if(task.archived)return;
+ node.addEventListener("dragover",e=>{if(!isFileDrag(e))return;e.preventDefault();e.stopPropagation();node.classList.add("file-drop-active");if(e.dataTransfer)e.dataTransfer.dropEffect="copy";});
+ node.addEventListener("dragleave",e=>{if(!node.contains(e.relatedTarget))node.classList.remove("file-drop-active");});
+ node.addEventListener("drop",async e=>{if(!isFileDrag(e))return;e.preventDefault();e.stopPropagation();node.classList.remove("file-drop-active");const files=Array.from(e.dataTransfer.files||[]);let count=0;for(const file of files){if(await attachFile(task,file))count++;}if(count){renderTasks();flowToast(count+" bestand"+(count===1?"":"en")+" toegevoegd aan "+task.name+".");}});
+}
+function createUploadDropzone(task){
+ const zone=element("div","file-drop-zone");const upload=element("input");upload.type="file";upload.multiple=true;upload.setAttribute("aria-label","Bestanden toevoegen");
+ const select=actionButton("Bestanden kiezen",()=>upload.click(),"small-button");
+ const hint=element("strong","","Sleep bestanden of afbeeldingen hierheen");zone.append(hint,element("small","muted","Maximaal 512 KB per bestand"),select,upload);upload.hidden=true;
+ upload.addEventListener("change",async()=>{const files=Array.from(upload.files||[]);let count=0;for(const file of files)if(await attachFile(task,file))count++;upload.value="";if(count){renderTasks();flowToast(count+" bestand"+(count===1?"":"en")+" toegevoegd aan "+task.name+".");}});
+ wireFileDrop(zone,task);return zone;
+}
+function initV111(){
+ document.getElementById("breadcrumb-home").addEventListener("click",goHome);
+ document.addEventListener("dragover",e=>{if(isFileDrag(e))e.preventDefault();});
+ document.addEventListener("drop",e=>{if(isFileDrag(e))e.preventDefault();});
 }
