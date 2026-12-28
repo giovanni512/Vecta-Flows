@@ -132,15 +132,6 @@ if (!saveProjects()) { parent.subitems.pop();if(snapshot)restoreTreeStatus(snaps
 expandedTasks.add(parent.id);
 return true;
 }
-async function removeNestedItem(parent, item) {
-const count = flattenSubitems(item).length;
-if (!await confirmDelete("Subitem verwijderen?", "‘" + item.name + "’ wordt definitief verwijderd, inclusief opmerkingen en " + count + " onderliggende subitems.")) return false;
-const previous = parent.subitems;const context=findNodeContext(parent),snapshot=context?treeStatusSnapshot(context.task):null;
-parent.subitems = previous.filter(sub => sub.id !== item.id);
-if(context)reconcileAncestors(context.project,context.task,parent,true);
-if (!saveProjects()) { parent.subitems = previous;if(snapshot)restoreTreeStatus(snapshot); return false; }
-return true;
-}
 function prepareProjects(data) {
 data.forEach(project => {
 if (!Array.isArray(project.groups) || !project.groups.length) {
@@ -180,10 +171,10 @@ const select = document.getElementById("task-group");
 selectGroups(select, getProject(), select.value);
 }
 async function addGroup() {
+const project=getProject(),user=currentUser;if(!project)return;
 const value = await promptSite("Naam van de nieuwe groep:");
 const name = value?.trim();
-if (!name) return;
-const project = getProject();
+if (!name||currentUser!==user||project!==getProject()||!canSeeProject(project)) return;
 if (project.groups.some(group => group.toLowerCase() === name.toLowerCase())) {
 showSiteNotice("Deze groep bestaat al.");
 return;
@@ -194,9 +185,9 @@ render();
 document.getElementById("task-group").value = name;
 }
 async function renameGroup(group) {
-const project = getProject();
+const project = getProject(),user=currentUser;if(!project?.groups.includes(group))return;
 const next = (await promptSite("Nieuwe groepsnaam:", group))?.trim();
-if (!next || next === group) return;
+if (!next || next === group||currentUser!==user||project!==getProject()||!project.groups.includes(group)) return;
 if (project.groups.some(name => name.toLowerCase() === next.toLowerCase())) {
 showSiteNotice("Deze groepsnaam bestaat al.");
 return;
@@ -218,12 +209,12 @@ const tableColumns = [
 ];
 const groupColors = ["#187650", "#365f9a", "#b9812d", "#8667a8", "#48888c"];
 async function renameColumn(key, defaultName) {
-const project = getProject();
+const project = getProject(),user=currentUser;if(!project)return;
 const custom=v113Column(project,key);if(custom){v113ColumnEditor(project,custom);return;}
 const next = (await promptSite("Nieuwe kolomtitel:", project.columnLabels[key] || defaultName))?.trim();
-if (!next) return;
-project.columnLabels[key] = next.slice(0, 40);
-saveProjects();
+if (!next||currentUser!==user||project!==getProject()) return;
+const old=project.columnLabels[key];project.columnLabels[key] = next.slice(0, 40);
+if(!saveProjects()){if(old===undefined)delete project.columnLabels[key];else project.columnLabels[key]=old;return;}
 renderTasks();
 }
 function createGroupTaskRow(group, color) {
@@ -250,9 +241,10 @@ return row;
 function renderGroupedTable(tasks, addRow) {
 const list = document.getElementById("task-list");
 list.replaceChildren();
-const project = getProject();
+const project = getProject(),visibleColumns=visibleBoardColumns(),columnsByKey=new Map(v113ColumnDefinitions(project).map(c=>[c.id,c])),groups=new Map(project.groups.map(g=>[g,[]]));
+for(const task of tasks)groups.get(task.group)?.push(task);
 project.groups.forEach((group, index) => {
-const members = tasks.filter(task => task.group === group);
+const members = groups.get(group)||[];
 if (!members.length && activeView === "archive") return;
 if (!members.length && (document.getElementById("search").value.trim() || premiumHasFilters())) return;
 const color = groupColors[index % groupColors.length];
@@ -276,7 +268,7 @@ renderTasks();
 toggle.setAttribute("aria-expanded", String(!collapsed));
 const label = activeView === "archive" ? element("span", "group-name", group)
 : actionButton(group, () => renameGroup(group), "group-name");
-label.title = "Klik om de groep te hernoemen";
+label.title = group + " · Klik om de groep te hernoemen";
 const subCount = members.reduce((sum, task) => sum + flattenSubitems(task).length, 0);
 const groupCheck=bulkGroupCheckbox(project,group,members,collapsed);if(groupCheck)header.append(groupCheck);
 header.append(toggle, label, element("span", "group-count",
@@ -292,7 +284,7 @@ list.appendChild(headingRow);
 if (collapsed) return;
 const columns = element("tr", "group-columns");
 columns.style.setProperty("--group-color", color);
-visibleBoardColumns().forEach(([key, title]) => {
+visibleColumns.forEach(([key, title]) => {
 const col = element("th");
 col.scope = "col";
 const text = v113Column(project,key)?.name || project.columnLabels[key] || title;
@@ -301,6 +293,7 @@ if(!["task","actions"].includes(key)){const desc={kind:"column",projectId:projec
 const button = actionButton(text, () => renameColumn(key, title), "column-name");
 button.title = "Klik om kolomtitel te wijzigen";
 col.appendChild(button);
+if(key!=="actions"){const menu=actionButton("⋯",()=>v114OpenColumnMenu(project,key,title),"v114-column-menu-button");menu.title="Kolomopties: "+text;menu.setAttribute("aria-label","Kolomopties: "+text);menu.setAttribute("aria-haspopup","dialog");col.appendChild(menu);}
 } else col.textContent = text;
 if(key==="actions"&&activeView!=="archive"){const plus=actionButton("+",()=>v114ColumnLibrary(project),"v114-add-column");plus.title="Kolom toevoegen";plus.setAttribute("aria-label","Kolom toevoegen aan "+project.name);col.appendChild(plus);}
 if(activeView!=="archive")col.appendChild(makeColumnResize(key,text||"Acties"));
@@ -310,7 +303,7 @@ list.appendChild(columns);
 members.forEach(task => {
 const rows = addRow(task);
 (Array.isArray(rows) ? rows : [rows]).forEach(row => {
-if(row.children.length===8&&row.v113Node){const cells=Array.from(row.children);row.replaceChildren(...visibleBoardColumns().map(([key])=>{const custom=v113Column(project,key);return custom?v113ColumnCell(project,task,row.v113Node,custom):cells[tableColumns.findIndex(([k])=>k===key)];}));}
+if(row.children.length===8&&row.v113Node){const cells=Array.from(row.children);row.replaceChildren(...visibleColumns.map(([key])=>{const custom=columnsByKey.get(key);return custom?v113ColumnCell(project,task,row.v113Node,custom):cells[tableColumns.findIndex(([k])=>k===key)];}));}
 row.style.setProperty("--group-color", color);
 list.appendChild(row);
 });
@@ -333,6 +326,7 @@ cell.appendChild(actionButton("+ Nieuwe groep", addGroup, "new-group-inline"));
 row.appendChild(cell);
 list.appendChild(row);
 }
+v115ApplyPinnedCells();
 }
 function taskDetailButton(task) {
 return actionButton("↗ Details", () => openTask(task.id), "detail-link");
@@ -388,7 +382,7 @@ workspaces.push(next);group.boards.forEach(p=>{p.workspaceId=next.id;changed=tru
 });
 return changed;
 }
-function loadWorkspaceState(state){
+function loadWorkspaceState(state,persist=true){
 const result=cleanWorkspaceState(state);workspaces=result.workspaces;
 let changed=false;
 projects.forEach(p=>{
@@ -405,11 +399,11 @@ activeWorkspaceId=workspaces.some(w=>w.id===result.activeWorkspaceId&&canSeeWork
 if(previousProject&&result.permissionsVersion!==2)activeWorkspaceId=previousProject.workspaceId;
 activeProjectId=previousProject?.workspaceId===activeWorkspaceId?previousProject.id:projects.find(p=>p.workspaceId===activeWorkspaceId&&canSeeProject(p))?.id||null;
 expandedWorkspaces.clear();if(activeWorkspaceId)expandedWorkspaces.add(activeWorkspaceId);
-if(changed)saveProjects();
+if(changed&&persist)saveProjects();
 }
 function workspaceState(){return {permissionsVersion:2,workspaces,activeWorkspaceId,activeProjectId,expandedIds:[...expandedWorkspaces]};}
 function saveWorkspaceState(){
-try{const next=JSON.stringify(workspaceState());if(localStorage.getItem(workspaceKey)!==workspaceReadSnapshot){if(next!==workspaceReadSnapshot)warnStale();return false;}localStorage.setItem(workspaceKey,next);workspaceReadSnapshot=next;return true;}
+try{const next=JSON.stringify(workspaceState());if(localStorage.getItem(workspaceKey)!==workspaceReadSnapshot){if(next!==workspaceReadSnapshot)warnStale();return false;}if(next===workspaceReadSnapshot)return true;localStorage.setItem(workspaceKey,next);workspaceReadSnapshot=next;return true;}
 catch{showSiteNotice("Werkruimte-instellingen konden niet worden opgeslagen.");return false;}
 }
 function ensureAccessibleProject(){
@@ -481,6 +475,7 @@ document.getElementById("deadline-filter").value = "all";
 }
 function switchWorkspace(id) {
 if (!workspaces.some(workspace => workspace.id === id && canSeeWorkspace(workspace))) return;
+closeMobileNavigation();
 homeMode = false;
 premiumMode = null;
 editingHome = false;
@@ -497,34 +492,35 @@ render();
 }
 function createWorkspace(){workspaceAccessDialog();}
 async function renameWorkspace(id = activeWorkspaceId) {
-const workspace = workspaces.find(w=>w.id===id);
+const workspace = workspaces.find(w=>w.id===id),user=currentUser;
 if (!workspace||workspace.owner!==currentUser) return;
 const name = (await promptSite("Nieuwe naam:", workspace.name))?.trim();
-if (!name || name === workspace.name) return;
+if (!name || name === workspace.name ||currentUser!==user||!workspaces.includes(workspace)||workspace.owner!==user) return;
 if (workspaces.some(w => w.id !== workspace.id && w.name.toLowerCase() === name.toLowerCase())) {
 showSiteNotice("Deze werkruimtenaam bestaat al.");
 return;
 }
-workspace.name = name.slice(0, 80);
+const old=workspace.name;workspace.name = name.slice(0, 80);
+if(!saveWorkspaceState()){workspace.name=old;return;}
 render();
 }
 async function renameProject() {
-const project = getProject();
+const project = getProject(),user=currentUser;
 if (!project) return;
 const name = (await promptSite("Nieuwe projectnaam:", project.name))?.trim();
-if (!name) return;
-project.name = name.slice(0, 100);
-saveProjects();
+if (!name||currentUser!==user||project!==getProject()) return;
+const old=project.name;project.name = name.slice(0, 100);
+if(!saveProjects()){project.name=old;return;}
 render();
 }
 async function deleteProject() {
-const project = getProject();
-if (!project || project.owner !== currentUser) return;
+const project = getProject(),user=currentUser;
+if (!project || project.owner !== user) return;
 const taskCount = project.tasks.length;
 const message = 'Project "' + project.name + '" verwijderen? ' +
-taskCount + ' taken, inclusief subitems, opmerkingen, archief en bestanden, worden definitief verwijderd. ' +
+taskCount + ' taken, inclusief subitems, opmerkingen, archief, bestanden en prullenbak, worden definitief verwijderd. ' +
 'Maak zo nodig eerst een back-up.';
-if (!await confirmDelete("Project verwijderen?", message)) return;
+if (!await confirmDelete("Project verwijderen?", message)||currentUser!==user||!projects.includes(project)||!canSeeProject(project)||project.owner!==user) return;
 const previous = projects;
 projects = projects.filter(item => item.id !== project.id);
 if (!saveProjects()) {
@@ -543,7 +539,7 @@ ensureAccessibleProject();
 render();
 }
 async function deleteWorkspace(id = activeWorkspaceId) {
-const workspace = workspaces.find(w=>w.id===id);
+const workspace = workspaces.find(w=>w.id===id),user=currentUser;
 if (!workspace||workspace.owner!==currentUser) return;
 if (projects.some(project => project.workspaceId === workspace.id)) {
 showSiteNotice("Verplaats of verwijder eerst alle projecten in deze werkruimte. Een werkruimte met borden kan niet worden verwijderd.");
@@ -553,7 +549,7 @@ if (workspaces.length <= 1) {
 showSiteNotice("Vecta Flows heeft altijd minimaal één werkruimte nodig. Maak eerst een nieuwe werkruimte aan of wijzig de naam van deze.");
 return;
 }
-if (!await confirmDelete("Werkruimte verwijderen?", "De lege werkruimte ‘" + workspace.name + "’ wordt definitief verwijderd.")) return;
+if (!await confirmDelete("Werkruimte verwijderen?", "De lege werkruimte ‘" + workspace.name + "’ wordt definitief verwijderd.")||currentUser!==user||!workspaces.includes(workspace)||workspace.owner!==user||workspaces.length<=1||projects.some(p=>p.workspaceId===workspace.id)) return;
 const previous = workspaceState();
 workspaces = workspaces.filter(item => item.id !== workspace.id);
 expandedWorkspaces.delete(workspace.id);
@@ -578,12 +574,13 @@ resetWorkspaceFilters();
 render();
 }
 async function moveProject(id) {
-const project = getProject();
+const project = getProject(),user=currentUser;
 if (!project || !id || id === project.workspaceId ||
 !workspaces.some(workspace=>workspace.id===id&&canSeeWorkspace(workspace)))return;
 const target=workspaces.find(w=>w.id===id);
 const added=workspaceAudience(target).filter(u=>!canAccessProjectAs(project,u));
 if(added.length&&!await confirmSite("Project verplaatsen?","Ook "+added.join(", ")+" krijgen in de nieuwe werkruimte toegang tot dit project.","Verplaatsen")){render();return;}
+if(currentUser!==user||project!==getProject()||!workspaces.includes(target)||!canSeeWorkspace(target))return;
 const previous = project.workspaceId;
 project.workspaceId = id;
 if (!saveProjects()) {
@@ -636,15 +633,15 @@ const options = [statusOptions[0], statusOptions[1], ...custom, statusOptions[2]
 return options.map(([id, label]) => [id, typeof project.stepLabels[id] === "string" ? project.stepLabels[id] : label]);
 }
 async function renameStep(id, label) {
-const project = getProject();
+const project = getProject(),user=currentUser;if(!project)return;
 const next = (await promptSite("Nieuwe naam voor deze processtap:", label))?.trim();
-if (!next) return;
+if (!next||currentUser!==user||project!==getProject()||!stepOptions(project).some(([step])=>step===id)) return;
 if (stepOptions(project).some(([other, name]) => other !== id && name.toLowerCase() === next.toLowerCase())) {
 showSiteNotice("Deze stap bestaat al.");
 return;
 }
-project.stepLabels[id] = next.slice(0, 60);
-saveProjects();
+const old=project.stepLabels[id];project.stepLabels[id] = next.slice(0, 60);
+if(!saveProjects()){if(old===undefined)delete project.stepLabels[id];else project.stepLabels[id]=old;return;}
 render();
 }
 function addStep() {
@@ -731,9 +728,10 @@ const result = findTask(detailTaskId);
 if (!result) return;
 const { project, task } = result;
 document.getElementById("detail-title").textContent = task.name;
+v115OpsDetailMenu(project,task);
 document.getElementById("detail-path").textContent=project.name+" / "+task.group+(task.archived?" · Archief":"");
 const content = document.getElementById("detail-content");
-content.replaceChildren();
+const oldScroll=content.scrollTop||0;content.replaceChildren();
 const info = detailSection("Taakinformatie");
 info.classList.add("detail-overview");
 const properties=element("div","detail-properties");
@@ -742,8 +740,8 @@ const groups = element("select");
 selectGroups(groups, project, task.group);
 groups.disabled = task.archived;
 groups.addEventListener("change", () => {
-task.group = groups.value;
-saveProjects();
+const old=task.group;if(task.archived||!project.tasks.includes(task)||!canSeeProject(project)||!project.groups.includes(groups.value)){groups.value=old;syncVectaChoices();return;}
+task.group=groups.value;if(!saveProjects()){task.group=old;groups.value=old;syncVectaChoices();return;}
 render();
 });
 label.appendChild(groups);
@@ -755,19 +753,18 @@ ownerLabel.appendChild(ownerSelect);
 properties.appendChild(ownerLabel);
 info.appendChild(properties);
 info.appendChild(premiumDetailFields(project, task));
-info.appendChild(planSummary(project, task));
-info.appendChild(v113DetailFields(project,task));
 const notesLabel = element("label", "", "Omschrijving");
 const description = element("textarea");
 description.placeholder = "Beschrijf de taak...";
 description.value = task.description;
 description.disabled = task.archived;
 description.addEventListener("change", () => {
-task.description = description.value;
-saveProjects();
+const old=task.description;if(task.archived||!project.tasks.includes(task)||!canSeeProject(project)){description.value=old;return;}
+task.description=description.value;if(!saveProjects()){task.description=old;description.value=old;}
 });
 notesLabel.appendChild(description);
-info.appendChild(notesLabel);
+notesLabel.classList.add("flows-task-description");info.appendChild(notesLabel);
+const planning=planSummary(project,task);planning.appendChild(v115RecurrenceControl(project,task));info.appendChild(planning);info.appendChild(v113DetailFields(project,task));
 if(!task.archived)wireFileDrop(info,task);
 const subitems=detailSection("Subtaken");
 subitems.classList.add("detail-subtasks");
@@ -846,10 +843,10 @@ comments.appendChild(form);
 content.appendChild(comments);
 const activity=premiumActivity(task);content.appendChild(activity);
 setupDetailTabs([["overview","Overzicht",info],["subtasks","Subtaken",subitems,subtasks.length],["updates","Updates",comments,task.comments.length],["files","Bestanden",files,task.attachments.length],["activity","Activiteit",activity]]);
-syncVectaChoices();
+content.scrollTop=oldScroll;syncVectaChoices();
 }
 function totalFileBytes() {
-return projects.reduce((total, project) => total + project.tasks.reduce(
+return projects.reduce((total, project) => total + v115TrashFileBytes(project) + project.tasks.reduce(
 (sub, task) => sub + task.attachments.reduce((sum, file) => sum + file.size, 0), 0), 0);
 }
 async function attachFile(task, file, location = null) {
@@ -1023,8 +1020,9 @@ list.appendChild(card);
 }
 async function exportBackup() {
 if (!await confirmSite("Back-up exporteren?", "Deze back-up bevat alle lokale borden, ook privéborden. Bewaar het bestand zorgvuldig.", "Exporteren")) return;
+if(projectLoadError||!canWriteProjects()||localStorage.getItem(homeKey)!==homeReadSnapshot){if(!projectLoadError)warnStale();return;}
 const backup = { version: 1, projects, homeSettings, workspaceState: workspaceState(), settings: { currentUser, readNotifications, notificationPreferences } };
-downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
+downloadBlob(new Blob([JSON.stringify(backup)], { type: "application/json" }),
 "vecta-flows-backup-" + dateKey(new Date()) + ".json");
 }
 function validBackup(data) {
@@ -1045,7 +1043,7 @@ str(comment.text) && Array.isArray(comment.mentions) && comment.mentions.every(s
 );
 return data && data.version === 1 && Array.isArray(data.projects) &&
 data.projects.every(project =>
-project && unique(project.id) && str(project.name) &&
+project && unique(project.id) && str(project.name) && v115ValidTrash(project,unique) &&
 Array.isArray(project.groups) && project.groups.length > 0 && project.groups.every(str) &&
 (project.steps === undefined || (Array.isArray(project.steps) && project.steps.every(step => step && str(step.id) && str(step.label) && step.id.startsWith("step-")))) &&
 Array.isArray(project.tasks) && project.tasks.every(task =>
@@ -1065,41 +1063,47 @@ file.size <= maxFileSize && ((file.columnId===undefined&&file.nodeId===undefined
 }
 async function importBackup(file) {
 if (!file) return;
-if (file.size > 4 * 1024 * 1024) { showSiteNotice("Back-up is te groot."); return; }
-try {
-const data = JSON.parse(await file.text());
+if (file.size > 8 * 1024 * 1024) { showSiteNotice("Back-up is te groot voor de lokale browseropslag."); return; }
+let data;
+try { data = JSON.parse(await file.text()); } catch { showSiteNotice("Het back-upbestand is geen geldige JSON."); return; }
 if (!validBackup(data)) { showSiteNotice("Dit is geen geldige Vecta Flows-back-up."); return; }
-if (!await confirmSite("Back-up importeren?", "De back-up vervangt alle huidige lokale projecten. Maak zo nodig eerst een export.", "Vervangen", true)) return;
-if(!canWriteProjects())return;
-const incoming = prepareProjects(data.projects);
-const next=JSON.stringify(incoming);localStorage.setItem(storageKey,next);projectReadSnapshot=next;
-projects = incoming;
-resetPremiumHistory();
-if(data.homeSettings && typeof data.homeSettings==="object" && !Array.isArray(data.homeSettings)){
-const restored={}; for(const name of demoUsers) if(Object.hasOwn(data.homeSettings,name)) restored[name]=data.homeSettings[name];
-homeSettings=restored;homeConfig();saveHome();
+if (!await confirmSite("Back-up importeren?", "De back-up vervangt alle huidige lokale projecten, instellingen en werkruimtes. Maak zo nodig eerst een export.", "Vervangen", true)) return;
+if ((!projectLoadError&&!canWriteProjects())||localStorage.getItem(storageKey)!==projectReadSnapshot||localStorage.getItem(workspaceKey)!==workspaceReadSnapshot||localStorage.getItem(homeKey)!==homeReadSnapshot){warnStale();return;}
+const old={projects,homeSettings,workspaces,currentUser,readNotifications,notificationPreferences,activeWorkspaceId,activeProjectId,expanded:[...expandedWorkspaces],projectLoadError};
+const keys=[storageKey,workspaceKey,homeKey,settingsKey], raw=new Map(keys.map(key=>[key,localStorage.getItem(key)]));
+const writes=[];
+try{
+ projects=prepareProjects(data.projects);
+ const restored={};if(data.homeSettings&&typeof data.homeSettings==="object"&&!Array.isArray(data.homeSettings))for(const name of demoUsers)if(Object.hasOwn(data.homeSettings,name))restored[name]=data.homeSettings[name];
+ homeSettings=restored;
+ currentUser=demoUsers.includes(data.settings?.currentUser)?data.settings.currentUser:demoUsers[0];
+ homeConfig();
+ readNotifications=Array.isArray(data.settings?.readNotifications)?data.settings.readNotifications.filter(item=>typeof item==="string"):[];
+ loadNotificationPreferences(data.settings);
+ loadWorkspaceState(data.workspaceState,false);
+ const next=new Map([[storageKey,JSON.stringify(projects)],[workspaceKey,JSON.stringify(workspaceState())],[homeKey,JSON.stringify(homeSettings)],[settingsKey,JSON.stringify({currentUser,readNotifications,notificationPreferences})]]);
+ for(const [key,value] of next){if(value===raw.get(key))continue;localStorage.setItem(key,value);writes.push(key);}
+ projectReadSnapshot=next.get(storageKey);workspaceReadSnapshot=next.get(workspaceKey);homeReadSnapshot=next.get(homeKey);projectLoadError=false;
+}catch(error){
+ // Free newly written space first; restore previous values afterwards.
+ let recovered=true;
+ for(const key of writes)try{localStorage.removeItem(key);}catch{recovered=false;}
+ for(const key of writes)try{if(raw.get(key)!==null)localStorage.setItem(key,raw.get(key));}catch{recovered=false;}
+ ({projects,homeSettings,workspaces,currentUser,readNotifications,notificationPreferences,activeWorkspaceId,activeProjectId,projectLoadError}=old);
+ expandedWorkspaces.clear();for(const id of old.expanded)expandedWorkspaces.add(id);
+ if(!recovered){projectLoadError=true;showSiteNotice("Herstellen van de browseropslag is niet volledig gelukt. Wis niets en bewaar het oorspronkelijke back-upbestand.");}
+ else showSiteNotice("De back-up is niet geïmporteerd. De oorspronkelijke gegevens zijn behouden. Controleer de vrije browseropslag.");
+ return;
 }
-currentUser = demoUsers.includes(data.settings?.currentUser) ? data.settings.currentUser : demoUsers[0];
-readNotifications = Array.isArray(data.settings?.readNotifications) ?
-data.settings.readNotifications.filter(item => typeof item === "string") : [];
-loadNotificationPreferences(data.settings);
-saveSettings();
-document.getElementById("demo-user").value = currentUser;
-loadWorkspaceState(data.workspaceState);
-homeMode = true;
-premiumMode = null;
-workspaceOpenProjectId = null;
-editingHome = false;
-saveWorkspaceState();
-activeView = "table";
-expandedTasks.clear();
-expandedSubComments.clear();
-collapsedGroups.clear();
-document.getElementById("search").value = "";
-document.getElementById("deadline-filter").value = "all";
-render();
-} catch { showSiteNotice("Importeren is niet gelukt. Controleer het bestand en probeer opnieuw."); }
+if(old.projectLoadError)return;
+resetPremiumHistory();document.getElementById("demo-user").value=currentUser;
+const detail=document.getElementById("task-dialog");if(detail.open)detail.close();detailTaskId=null;
+homeMode=true;premiumMode=null;workspaceOpenProjectId=null;editingHome=false;activeView="table";
+expandedTasks.clear();expandedSubComments.clear();collapsedGroups.clear();
+document.getElementById("search").value="";document.getElementById("deadline-filter").value="all";
+render();flowToast("Back-up geïmporteerd.");
 }
+
 function initFeatures() {
 try {
 const settings = JSON.parse(localStorage.getItem(settingsKey));
@@ -1117,7 +1121,7 @@ user.appendChild(option);
 user.value = currentUser;
 user.addEventListener("change", () => {
 flowClearDrag();clearBulkSelection();clearTimeout(flowToastTimer);flowUndo=null;document.getElementById("flow-toast").hidden=true;
-currentUser = user.value;
+closeMobileNavigation();currentUser = user.value;
 premiumWorkScope="mine";premiumWorkFilter="open";premiumWorkQuery="";
 document.getElementById("global-search-input").value="";
 document.getElementById("global-search-results").replaceChildren();
@@ -1202,7 +1206,8 @@ console.error("Opgeslagen projecten konden niet worden gelezen.",error);
 }
 return [];
 }
-let projects = prepareProjects(loadProjects());
+let projects=[];
+try{projects=prepareProjects(loadProjects());}catch(error){projectLoadError=true;console.error("Opgeslagen projecten konden niet worden voorbereid.",error);}
 let activeProjectId = projects[0]?.id || null;
 let activeView = "table";
 const expandedTasks = new Set();
@@ -1214,6 +1219,8 @@ if (typeof task.archived !== "boolean") task.archived = false;
 });
 function saveProjects() {
 if(!canWriteProjects())return false;
+let recurringStage;
+try{recurringStage=stageV115Recurrence();}catch(error){showSiteNotice("De volgende herhaaltaak kon niet worden aangemaakt. De wijziging is niet opgeslagen.");return false;}
 const automationStage = stageFlowAutomation();
 const staged = stagePremiumHistory();
 const notificationStage = stageNotificationChanges();
@@ -1221,11 +1228,11 @@ const auditStage = stageFlowAudit(automationStage.changes);
 try {
 const next=JSON.stringify(projects);localStorage.setItem(storageKey,next);projectReadSnapshot=next;
 } catch (error) {
-auditStage.rollback();staged.rollback();automationStage.rollback();notificationStage.rollback();
+auditStage.rollback();staged.rollback();automationStage.rollback();notificationStage.rollback();recurringStage.rollback();
 showSiteNotice("Opslaan is niet gelukt. Maak een back-up en controleer de vrije browseropslag.");
 return false;
 }
-staged.commit();automationStage.commit();
+staged.commit();automationStage.commit();recurringStage.commit();
 renderNotifications();
 refreshWorkspaceProjectMetrics();updateBoardTitleMetrics();
 if (!homeMode && !premiumMode) renderWorkspaceOverview();
@@ -1246,6 +1253,7 @@ const dialog=siteDialog(workspace.name,"Beheer deze werkruimte.","▦");
 const actions=element("div","workspace-menu-actions");
 const run=fn=>()=>{dialog.close();fn();};
 actions.appendChild(actionButton("Werkruimte openen",run(()=>switchWorkspace(workspace.id)),"workspace-menu-option"));
+const favoriteUser=currentUser;actions.appendChild(actionButton(v115IsFavorite("workspace",workspace)?"Verwijder uit favorieten":"Zet vast als favoriet",run(()=>v115ToggleFavorite("workspace",workspace,favoriteUser)),"workspace-menu-option"));
 if(workspace.owner===currentUser)actions.append(
 actionButton("Toegang en delen",run(()=>workspaceAccessDialog(workspace)),"workspace-menu-option"),
 actionButton("Naam wijzigen",run(()=>renameWorkspace(workspace.id)),"workspace-menu-option"),
@@ -1333,7 +1341,7 @@ const input = document.createElement("input");
 input.type = type;
 input.value = task[field];
 input.setAttribute("aria-label", label);
-if (field === "name") input.className = "task-title";
+if (field === "name") {input.className = "task-title";input.title=String(task[field]||"");}
 if (field === "owner") input.placeholder = "Niet toegewezen";
 input.addEventListener("change", () => {
 if (field === "name" && !input.value.trim()) {
@@ -1344,6 +1352,7 @@ const next=input.value.trim(),old=task[field];
 if(field==="date"&&next&&task.startDate&&next<task.startDate){input.value=old||"";showSiteNotice("De deadline kan niet vóór de startdatum vallen.");return;}
 task[field]=next;
 if(!saveProjects()){task[field]=old;input.value=old||"";}
+if(field==="name")input.title=String(task[field]||"");
 });
 return input;
 }
@@ -1361,9 +1370,9 @@ select.appendChild(option);
 select.value = task[field];
 select.className = field + " " + (field === "status" ? stepClass(task[field]) : task[field]);
 select.addEventListener("change", () => {
-task[field] = select.value;
+const old=task[field],oldClass=select.className;task[field] = select.value;
 select.className = field + " " + (field === "status" ? stepClass(select.value) : select.value);
-saveProjects();
+if(!saveProjects()){task[field]=old;select.value=old;select.className=oldClass;syncVectaChoices();return;}
 render();
 });
 return select;
@@ -1415,6 +1424,9 @@ const descendants = flattenSubitems(parent);
 const done = descendants.filter(item => item.status === "done").length;
 summary.textContent = "Subitems " + done + "/" + descendants.length;
 details.appendChild(summary);
+let populated=false;
+const populate=()=>{
+if(populated)return;populated=true;
 const list = element("div", "subitems-list");
 (parent.subitems || []).forEach(item => {
 const block = element("div", "subitem-block");
@@ -1451,6 +1463,9 @@ if (addSubitem(parent, field.value)) refreshSubtree(task);
 });
 details.appendChild(form);
 }
+};
+// Closed Kanban subtrees only create their editors when opened. Drawer links remain immediate.
+if(inDrawer||details.open)populate();else details.addEventListener("toggle",()=>{if(details.open){populate();syncVectaChoices();}});
 return details;
 }
 function refreshSubtree(task) {
@@ -1476,34 +1491,27 @@ const remove = document.createElement("button");
 remove.type = "button";
 remove.className = "delete";
 remove.textContent = "×";
-remove.setAttribute("aria-label", "Definitief verwijderen");
+remove.setAttribute("aria-label", "Naar prullenbak");remove.title="Naar prullenbak";
 remove.addEventListener("click", async () => {
 const project = getProject();
 if (!project || !task.archived) return;
-if (!await confirmDelete("Taak verwijderen?", "‘" + task.name + "’ wordt definitief verwijderd, inclusief subitems, opmerkingen en bestanden. Dit kan niet worden teruggedraaid.")) return;
-const previous = project.tasks;
-project.tasks = previous.filter(item => item.id !== task.id);
-if (!saveProjects()) { project.tasks = previous; return; }
-expandedTasks.delete(task.id);
-render();
+await v115DeleteTask(project,task);
 });
 actions.appendChild(remove);
 }
 return actions;
 }
 function visibleTasks() {
-const search = document.getElementById("search").value.toLowerCase().trim();
-const filter = document.getElementById("deadline-filter").value;
-const result = getProject().tasks.filter(task => {
-const inArchive = activeView === "archive";
-if (task.archived !== inArchive) return false;
-const combined = [task.name, ...taskOwners(task), ...v113SearchValues(getProject(),task,task), ...flattenSubitems(task).flatMap(item => [item.name,...v113EffectiveOwners(task,item),...v113SearchValues(getProject(),item,task)])]
-.join(" ").toLowerCase();
-if (!combined.includes(search) || !premiumTaskMatches(task)) return false;
-if (inArchive || filter === "all") return true;
-return deadlineMatches(task,filter)||(filter!=="none"&&flattenSubitems(task).some(item=>deadlineMatches(item,filter)));
+const project=getProject();if(!project)return [];
+const search=document.getElementById("search").value.toLowerCase().trim(),filter=document.getElementById("deadline-filter").value,inArchive=activeView==="archive";
+const result=project.tasks.filter(task=>{
+ if(task.archived!==inArchive||!premiumTaskMatches(task))return false;
+ let children=null;const descendants=()=>children??(children=flattenSubitems(task));
+ if(search){const combined=[task.name,...taskOwners(task),...v113SearchValues(project,task,task),...descendants().flatMap(item=>[item.name,...v113EffectiveOwners(task,item),...v113SearchValues(project,item,task)])].join(" ").toLowerCase();if(!combined.includes(search))return false;}
+ if(inArchive||filter==="all")return true;
+ return deadlineMatches(task,filter)||(filter!=="none"&&descendants().some(item=>deadlineMatches(item,filter)));
 });
-return sortPremiumTasks(result, document.getElementById("premium-sort").value);
+return sortPremiumTasks(result,document.getElementById("premium-sort").value);
 }
 function initials(name) {
 return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join("") || "–";
@@ -1628,7 +1636,7 @@ name.disabled = task.archived;
 const count = actionButton(String(flattenSubitems(task).length), () => toggle.click(), "subitem-count");
 count.title = "Subitems";
 if(!task.archived){const desc={kind:"task",projectId:getProject().id,id:task.id};title.appendChild(flowGrip(desc,"Taak "+task.name));flowDropTarget(row,desc);}
-title.append(toggle, name, count, updateButton(task), actionButton("↗", () => openTask(task.id), "open-task-icon"));
+const detailButton=actionButton("↗",()=>openTask(task.id),"open-task-icon");detailButton.title="Taakdetails openen";detailButton.setAttribute("aria-label","Taakdetails openen: "+task.name);title.append(toggle,name,count,updateButton(task),detailButton);
 const wait = planBadge(getProject(),task,()=>planEditor(getProject(),task));if(wait)title.appendChild(wait);
 if(compactBoardEnabled()&&task.attachments.length){const detail=actionButton("📎"+task.attachments.length,()=>openTask(task.id,"files"),"compact-detail-indicator");detail.title="Bestanden";title.appendChild(detail);}
 wireFileDrop(row,task);
@@ -1653,30 +1661,15 @@ return rows;
 });
 }
 function makeCard(task) {
-const card = document.createElement("article");
-card.className = "kanban-card";
-card.draggable = true;wireFileDrop(card,task);
-card.addEventListener("dragstart", event => {
-event.dataTransfer.setData("text/plain", task.id);
-event.dataTransfer.effectAllowed = "move";
-});
-const name = makeInput(task, "name", "text", "Taaknaam");
-const owner = makeOwnerSelect(task);
-const ownerLabel = document.createElement("span");
-ownerLabel.className = "card-field";
-ownerLabel.textContent = "Verantwoordelijke";
-const deadlineLabel = document.createElement("span");
-deadlineLabel.className = "card-field";
-deadlineLabel.textContent = "Deadline";
-const controls = document.createElement("div");
-controls.className = "card-controls";
-controls.append(
-makeSelect(task, "status", stepOptions(getProject())),
-makeSelect(task, "priority", priorityOptions)
-);
-card.append(name, ownerLabel, owner, deadlineLabel, makeDeadline(task),
-controls, updateButton(task), taskDetailButton(task), element("p", "muted", task.group), makeSubitems(task), makeActions(task));
-const wait = planBadge(getProject(),task,()=>planEditor(getProject(),task));if(wait)card.appendChild(wait);
+const card=element("article","kanban-card");card.draggable=true;card.setAttribute("aria-label",task.name);wireFileDrop(card,task);
+card.addEventListener("dragstart",event=>{event.dataTransfer.setData("text/plain",task.id);event.dataTransfer.effectAllowed="move";});
+const header=element("div","flows-card-heading"),name=makeInput(task,"name","text","Taaknaam");const open=actionButton("↗",()=>openTask(task.id),"open-task-icon");open.title="Taakdetails openen";open.setAttribute("aria-label","Taakdetails openen: "+task.name);header.append(name,open);
+const meta=element("div","flows-card-meta"),owner=element("div","flows-card-meta-field"),deadline=element("div","flows-card-meta-field");owner.append(element("span","card-field","Verantwoordelijken"),makeOwnerSelect(task));deadline.append(element("span","card-field","Deadline"),makeDeadline(task));meta.append(owner,deadline);
+const controls=element("div","card-controls");controls.append(makeSelect(task,"status",stepOptions(getProject())),makeSelect(task,"priority",priorityOptions));
+const footer=element("div","flows-card-footer"),actions=makeActions(task),archive=actions.firstElementChild;archive.setAttribute("aria-label","Archiveren");archive.title="Archiveren";archive.textContent="▣";
+footer.append(updateButton(task));if(task.attachments.length){const file=actionButton("📎 "+task.attachments.length,()=>openTask(task.id,"files"),"counter-button");file.title="Bestanden";file.setAttribute("aria-label","Bestanden: "+task.attachments.length);footer.append(file);}footer.append(actions);
+card.append(header,element("p","flows-card-group",task.group),meta,controls,makeSubitems(task),footer);
+const wait=planBadge(getProject(),task,()=>planEditor(getProject(),task));if(wait)card.insertBefore(wait,meta);
 return card;
 }
 function renderKanban(tasks) {
@@ -1718,7 +1711,14 @@ if(setHierarchyStatus(getProject(),task,task,status))render();
 board.appendChild(column);
 });
 }
-function renderTasks() {
+let flowBoardScrollContext=null;
+function renderTasks(){
+ const project=getProject();if(!project)return;const viewport=document.getElementById(({table:"table-view",archive:"table-view",kanban:"kanban-view",calendar:"calendar-view",ideas:"ideas-view"})[activeView]||"table-view");const key=currentUser+"|"+project.id+"|"+activeView;
+ const preserve=flowBoardScrollContext===key,left=preserve?(viewport.scrollLeft||0):0,top=preserve?(viewport.scrollTop||0):0;
+ flowRenderPlanCache=new Map();try{renderTasksInner();}finally{flowRenderPlanCache=null;}
+ if(activeView!=="timeline"){viewport.scrollLeft=left;viewport.scrollTop=top;}flowBoardScrollContext=key;
+}
+function renderTasksInner() {
 if (!getProject()) return;
 syncPremiumFilters();
 const tasks = visibleTasks();
@@ -1875,13 +1875,13 @@ if(activeView==="archive")document.getElementById("deadline-filter").value="all"
 renderTasks();
 });
 });
-const originalProject = projects.find(project => project.id === "p1");
-if (originalProject && originalProject.name === "Managementdashboard") {
-originalProject.name = "Productontwikkeling";
-saveProjects();
-}
 try {
-if(projectLoadError)throw new Error("De bestaande gegevens konden niet worden gelezen. Wis je browseropslag niet; herstel eerst vanuit een geldige back-up.");
+if(projectLoadError){
+ const backupFile=document.getElementById("backup-file");
+ document.getElementById("backup-import").addEventListener("click",()=>backupFile.click());
+ backupFile.addEventListener("change",async event=>{await importBackup(event.target.files[0]);event.target.value="";if(!projectLoadError&&typeof location!=="undefined")location.reload();});
+ throw new Error("De bestaande gegevens konden niet worden gelezen. Wis je browseropslag niet; herstel eerst vanuit een geldige back-up.");
+}
 initFeatures();
 initHome();
 initPremium();initV113Bulk();initV111();initVectaChoices();initV112TemplatesSearch();initFlowNotifications();
@@ -1901,6 +1901,7 @@ if(subtitle){subtitle.hidden=false;subtitle.textContent=String(error.message||er
 }
 
 function canWriteProjects(){
+ if(projectLoadError){showSiteNotice("De lokale gegevens konden niet veilig worden gelezen. Wis je opslag niet; herstel een geldige back-up.");return false;}
  if(localStorage.getItem(storageKey)===projectReadSnapshot&&localStorage.getItem(workspaceKey)===workspaceReadSnapshot)return true;
  warnStale();return false;
 }

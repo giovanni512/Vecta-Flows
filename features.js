@@ -1,12 +1,13 @@
 // Home: een persoonlijke, herordenbare startpagina per lokale demo-gebruiker.
 const homeKey = "vecta-flows-home-v1";
 const homeWidgets = {
+  workload: { title: "Werkdruk", icon: "▤", subtitle: "Geschatte uren en persoonlijke capaciteit per week." },
   overview: { title: "Mijn dag in één oogopslag", icon: "◉", subtitle: "Openstaande taken die aan jou zijn toegewezen." },
   tasks: { title: "Mijn werk", icon: "✓", subtitle: "Jouw taken en subtaken uit alle toegankelijke werkruimtes." },
   deadlines: { title: "Deadlines", icon: "◷", subtitle: "Jouw verlopen en komende deadlines binnen 7 dagen." },
   projects: { title: "Mijn borden", icon: "▦", subtitle: "Alle borden die je mag bekijken." },
   attention: { title: "Aandacht nodig", icon: "!", subtitle: "Geblokkeerde of verlopen taken op toegankelijke borden." },
-  favorites: { title: "Favorieten", icon: "☆", subtitle: "Je vastgezette borden, direct bereikbaar." },
+  favorites: { title: "Favorieten", icon: "☆", subtitle: "Je vastgezette werkruimtes en borden, direct bereikbaar." },
   mentions: { title: "Mijn meldingen", icon: "@", subtitle: "Laatste ongelezen meldingen en vermeldingen." },
   notes: { title: "Mijn notities", icon: "✎", subtitle: "Een persoonlijk kladblok, lokaal opgeslagen." },
   status: { title: "Voortgang", icon: "◔", subtitle: "Status van jouw niet-gearchiveerde taken." }
@@ -64,6 +65,7 @@ function homeData() {
     attention: sorted(all.filter(({task}) => task.status !== "done" && (task.status === "blocked" || deadlineInfo(task).type === "overdue"))) };
 }
 function goHome() {
+  closeMobileNavigation();
   premiumMode = null;
   homeMode = true;
   editingHome = false;
@@ -71,6 +73,7 @@ function goHome() {
 }
 function homeOpenBoard(project, task = null) {
   if (!projects.includes(project) || !canSeeProject(project)) return;
+  closeMobileNavigation();
   premiumMode = null;
   homeMode = false;
   editingHome = false;
@@ -107,13 +110,7 @@ function homeTaskList(parent, rows, empty, max = 8) {
   parent.appendChild(list);
   if (rows.length > max) parent.appendChild(element("small", "home-caption", "Toont " + max + " van " + rows.length + " taken. Open het betreffende bord voor de volledige lijst."));
 }
-function toggleHomeFavorite(project) {
-  const config = homeConfig();
-  const i = config.favorites.indexOf(project.id);
-  if (i >= 0) config.favorites.splice(i,1);
-  else config.favorites.push(project.id);
-  saveHome(); renderHome();
-}
+function toggleHomeFavorite(project) {return v115ToggleFavorite("project",project);}
 function homeBoardList(parent, boards, empty) {
   if (!boards.length) { homeEmpty(parent, empty); return; }
   const list = element("div", "home-board-list");
@@ -138,7 +135,8 @@ function homeBoardList(parent, boards, empty) {
   parent.appendChild(list);
 }
 function fillHomeWidget(body, id, data, config) {
-  if (id === "overview") {
+  if (id === "workload") v115WorkloadWidget(body);
+  else if (id === "overview") {
     const metrics = [
       ["Open (sub)taken", data.open.length, "◉", "neutral"],
       ["Vervalt vandaag", data.open.filter(({task})=>deadlineInfo(task).type==="today").length, "◷", "amber"],
@@ -155,7 +153,7 @@ function fillHomeWidget(body, id, data, config) {
   else if (id === "deadlines") homeTaskList(body,data.deadlines,"Geen deadlines in de komende 7 dagen.");
   else if (id === "attention") homeTaskList(body,data.attention,"Geen geblokkeerde of verlopen taken.");
   else if (id === "projects") homeBoardList(body,data.accessible,"Er zijn nog geen toegankelijke borden.");
-  else if (id === "favorites") homeBoardList(body,data.accessible.filter(p=>config.favorites.includes(p.id)),"Markeer een bord met de ster bij Mijn borden.");
+  else if (id === "favorites") v115RenderHomeFavorites(body,data,config);
   else if (id === "notes") {
     const area=element("textarea","home-note");
     area.placeholder="Schrijf hier je ideeën, herinneringen of to-dolijst...";
@@ -289,7 +287,7 @@ function stagePremiumHistory(){
     const previous=premiumHistoryBaseline.get(t.id), current=premiumSnapshot(t);
     const entries=[];
     if(!previous)entries.push({action:"Taak aangemaakt",from:"",to:t.name});
-    else for(const [key,label] of Object.entries(premiumHistoryFields))if(previous[key]!==current[key])entries.push({action:label,from:premiumFieldValue(p,key,previous[key]),to:premiumFieldValue(p,key,current[key])});
+    else for(const [key,label] of Object.entries(premiumHistoryFields))if(previous[key]!==current[key]&&!(key==="status"&&v115OpsTransferContext?.ids.has(t.id)))entries.push({action:label,from:premiumFieldValue(p,key,previous[key]),to:premiumFieldValue(p,key,current[key])});
     if(entries.length){
       changed.push([t,t.activity]);
       const old=Array.isArray(t.activity)?t.activity:[];
@@ -329,9 +327,11 @@ function premiumSelect(id,options,selected=""){
   fillPremiumSelect(s,options,selected);return s;
 }
 function fillPremiumSelect(select,options,selected){
-  select.replaceChildren();
-  options.forEach(([value,label])=>{const o=element("option","",label);o.value=value;select.appendChild(o);});
-  select.value=options.some(([value])=>value===selected)?selected:options[0]?.[0]||"";
+  const old=Array.from(select.children);
+  if(old.length!==options.length||options.some(([value,label],i)=>old[i]?.value!==value||old[i]?.textContent!==label)){
+    select.replaceChildren();options.forEach(([value,label])=>{const o=element("option","",label);o.value=value;select.appendChild(o);});
+  }
+  const next=options.some(([value])=>value===selected)?selected:options[0]?.[0]||"";if(select.value!==next)select.value=next;
 }
 function resetPremiumFilters(){
   for(const id of ["premium-owner-filter","premium-status-filter","premium-priority-filter","premium-sort"]){
@@ -409,7 +409,7 @@ function renderPremiumSearch(){
   const q=document.getElementById("global-search-input").value;
   const list=document.getElementById("global-search-results");list.replaceChildren();
   if(!q.trim()){
-    for(const [name,fn] of [["Home",()=>goHome()],["Mijn werk",()=>openMyWorkWidget()],["Nieuwe taak",()=>openPremiumQuickAdd()]]){const btn=actionButton(name,()=>{document.getElementById("search-dialog").close();fn();},"premium-search-row premium-command");list.appendChild(btn);}
+    for(const [name,fn] of [["Home",()=>goHome()],["Mijn werk",()=>openMyWorkWidget()],["Nieuwe taak",()=>openPremiumQuickAdd()],["Sneltoetsen",()=>v115ShortcutHelp()]]){const btn=actionButton(name,()=>{document.getElementById("search-dialog").close();fn();},"premium-search-row premium-command");list.appendChild(btn);}
   }
   const found=premiumSearchResults(q);
   found.slice(0,40).forEach(r=>{
@@ -454,15 +454,18 @@ function openPremiumQuickAdd(){
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();name.focus();
 }
 function initPremium(){
+  initV115Favorites();
   initCalmControls();
   initCollaboration();
   document.getElementById("global-search-button").addEventListener("click",openPremiumSearch);
   document.getElementById("quick-add").addEventListener("click",openPremiumQuickAdd);
   document.getElementById("close-search").addEventListener("click",()=>document.getElementById("search-dialog").close());
   document.getElementById("global-search-input").addEventListener("input",renderPremiumSearch);
-  document.getElementById("global-search-input").addEventListener("keydown",e=>{if(e.key==="Enter"){const first=document.getElementById("global-search-results").querySelector("button");if(first){e.preventDefault();first.click();}}});
+  const searchInput=document.getElementById("global-search-input"),searchResults=document.getElementById("global-search-results");
+  searchInput.addEventListener("keydown",e=>{const rows=Array.from(searchResults.querySelectorAll("button"));if(!rows.length)return;if(e.key==="Enter"){e.preventDefault();rows[0].click();}else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();rows[e.key==="ArrowDown"?0:rows.length-1].focus();}});
+  searchResults.addEventListener("keydown",e=>{const rows=Array.from(searchResults.querySelectorAll("button")),at=rows.indexOf(e.target);if(at<0)return;if(e.key==="ArrowDown"){e.preventDefault();if(at+1<rows.length)rows[at+1].focus();else searchInput.focus();}else if(e.key==="ArrowUp"){e.preventDefault();if(at>0)rows[at-1].focus();else searchInput.focus();}else if(e.key==="Home"||e.key==="End"){e.preventDefault();rows[e.key==="Home"?0:rows.length-1].focus();}});
   document.addEventListener("keydown",e=>{
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"&&!document.querySelector("dialog[open]")){e.preventDefault();openPremiumSearch();}
+    if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&String(e.key||"").toLowerCase()==="k"&&v115KeyboardAvailable(e)){e.preventDefault();openPremiumSearch();}
   });
   for(const id of ["premium-owner-filter","premium-status-filter","premium-priority-filter","premium-sort"])document.getElementById(id).addEventListener("change",renderTasks);
   document.getElementById("premium-clear-filters").addEventListener("click",()=>{resetPremiumFilters();document.getElementById("search").value="";document.getElementById("deadline-filter").value="all";renderTasks();});
@@ -497,7 +500,7 @@ function compactBoardEnabled(){return v113ViewCompact();}
 function visibleBoardColumns(){
   const p=getProject();const order=flowColumnOrder(p?.id);
   const available=[...tableColumns,...v113ColumnDefinitions(p).map(c=>[c.id,c.name])];const hidden=v113HiddenColumns(p);
-  return order.map(key=>available.find(([k])=>k===key)).filter(Boolean).filter(([key])=>!hidden.includes(key)&&(!compactBoardEnabled()||!["files","comments"].includes(key)));
+  return v115OrderedBoardColumns(p,order.map(key=>available.find(([k])=>k===key)).filter(Boolean).filter(([key])=>["task","actions"].includes(key)||(!hidden.includes(key)&&!v114RemovedStandard(p).includes(key)&&(!compactBoardEnabled()||!["files","comments"].includes(key)))));
 }
 function boardColumnCount(){return visibleBoardColumns().length;}
 function renderBoardColumns(){
@@ -508,36 +511,60 @@ function renderBoardColumns(){
   visibleBoardColumns().forEach(([key])=>{const col=element("col","col-"+key);col.dataset.columnKey=key;group.appendChild(col);});
   applyColumnWidths();
 }
+let mobileNavOpen=false;
+const mobileNavMedia=typeof matchMedia==="function"?matchMedia("(max-width: 760px)"):null;
 function applySidebarPreference(){
-  const collapsed=homeConfig().sidebarCollapsed===true;
+  const mobile=!!mobileNavMedia?.matches,collapsed=mobile?!mobileNavOpen:homeConfig().sidebarCollapsed===true;
   document.body.classList.toggle("sidebar-collapsed",collapsed);
-  const side=document.getElementById("app-sidebar");side.inert=collapsed;side.setAttribute("aria-hidden",String(collapsed));
+  document.body.classList.toggle("flows-mobile-navigation",mobile);
+  document.body.classList.toggle("flows-mobile-menu-open",mobile&&!collapsed);
+  const side=document.getElementById("app-sidebar"),scrim=document.getElementById("mobile-nav-scrim"),close=document.getElementById("mobile-nav-close"),main=document.getElementById("app-main");
+  side.inert=collapsed;side.setAttribute("aria-hidden",String(collapsed));
+  scrim.hidden=!mobile; scrim.tabIndex=-1;scrim.setAttribute("aria-hidden",String(!mobile||collapsed));close.hidden=!mobile;
+  if(main)main.inert=mobile&&!collapsed;
   const btn=document.getElementById("sidebar-toggle");
-  btn.setAttribute("aria-expanded",String(!collapsed));
-  btn.setAttribute("aria-label",collapsed?"Menu uitklappen":"Menu inklappen");
-  btn.title=collapsed?"Menu uitklappen":"Menu inklappen";
+  btn.setAttribute("aria-expanded",String(!collapsed));btn.setAttribute("aria-label",collapsed?"Menu uitklappen":"Menu inklappen");btn.title=collapsed?"Menu uitklappen":"Menu inklappen";
+}
+function closeMobileNavigation(returnFocus=true){
+  if(!mobileNavOpen)return;mobileNavOpen=false;applySidebarPreference();
+  if(returnFocus)document.getElementById("sidebar-toggle")?.focus();
+}
+function toggleFlowsSidebar(){
+  if(mobileNavMedia?.matches){mobileNavOpen=!mobileNavOpen;applySidebarPreference();if(mobileNavOpen)document.getElementById("mobile-nav-close")?.focus();else document.getElementById("sidebar-toggle")?.focus();return;}
+  const c=homeConfig(),old=c.sidebarCollapsed;c.sidebarCollapsed=!old;if(!saveHome()){if(old===undefined)delete c.sidebarCollapsed;else c.sidebarCollapsed=old;}applySidebarPreference();
+}
+function initMobileNavigation(){
+  document.getElementById("mobile-nav-close").addEventListener("click",()=>closeMobileNavigation(true));
+  document.getElementById("mobile-nav-scrim").addEventListener("click",()=>closeMobileNavigation(true));
+  const handle=()=>{mobileNavOpen=false;applySidebarPreference();};mobileNavMedia?.addEventListener?.("change",handle);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&mobileNavOpen&&!document.querySelector("dialog[open]")){e.preventDefault();closeMobileNavigation(true);}});
 }
 function openBoardSettings(){
-  const project=getProject();if(!project)return;
-  const dialog=siteDialog("Bordinstellingen",project.name+" · beheer en persoonlijke weergave","⚙");
-  dialog.classList.add("calm-settings-dialog");
+  const project=getProject(),user=currentUser;if(!project)return;
+  const dialog=siteDialog("Bordinstellingen",project.name,"⚙");dialog.classList.add("calm-settings-dialog","flows-board-menu");
   const list=element("div","calm-menu");
+  const category=label=>list.appendChild(element("h3","flows-menu-category",label));
   const menuOption=(title,desc,fn)=>{
-    const button=actionButton("",()=>{dialog.close();fn();},"calm-menu-option");
+    const button=actionButton("",()=>{dialog.close();if(user===currentUser&&getProject()===project&&canSeeProject(project))fn();},"calm-menu-option");
     const content=element("span");content.append(element("strong","",title),element("small","",desc));button.append(content,element("span","calm-menu-arrow","›"));list.appendChild(button);
   };
+  category("Mijn weergave");
+  menuOption("Mijn weergaven","Filters en persoonlijke indelingen.",()=>v113OpenSavedViews(project));
+  menuOption("Vaste kolommen","Kolommen links vastzetten.",()=>v115OpenPins(project));
+  menuOption(compactBoardEnabled()?"Uitgebreide kolommen tonen":"Compacte kolommen tonen",compactBoardEnabled()?"Bestanden en opmerkingen in aparte kolommen.":"Bestanden en opmerkingen via taakdetails.",()=>v113ViewToggleDetails(project));
+  category("Bord beheren");
+  menuOption("Projectgegevens","Naam, werkruimte en projectbeheer.",()=>openProjectSettings(project));
+  menuOption("Eigen kolommen en bordkolommen","Toevoegen, wijzigen, verbergen of herstellen.",()=>v113ManageColumns(project));
   if(activeView!=="archive"){
-    menuOption("Nieuwe groep","Groepeer taken op een logische manier.",addGroup);
-    menuOption("Statusstappen beheren","Toevoegen, hernoemen en verwijderen.",()=>openStepManager(project));
+    menuOption("Nieuwe groep","Maak een taakgroep.",addGroup);
+    menuOption("Statusstappen beheren","Statusnamen en stappen aanpassen.",()=>openStepManager(project));
   }
-  menuOption("Eigen kolommen","Tekst, getal, vinkje, link, keuzelijst of datum toevoegen.",()=>v113ManageColumns(project));
-  menuOption("Mijn weergaven","Bewaar en open persoonlijke filters en kolomindelingen.",()=>v113OpenSavedViews(project));
-  menuOption("Automatiseringen","Automatische acties bij afgeronde taken.",()=>openFlowAutomation(project));
-  menuOption("Activiteitenlogboek","Zoek door wijzigingen en bekijk wie wat heeft gedaan.",()=>openFlowActivity(project));
-  menuOption("Opslaan als sjabloon","Herbruikbare groepen en taken, zonder updates en bestanden.",()=>v112SaveTemplate(project));
-  menuOption(compactBoardEnabled()?"Uitgebreide kolommen tonen":"Compacte kolommen tonen",compactBoardEnabled()?"Toon aparte kolommen voor bestanden en opmerkingen.":"Bestanden en opmerkingen blijven via taakdetails bereikbaar.",()=>{
-    v113ViewToggleDetails(project);
-  });
+  category("Werk en historie");
+  menuOption("Werkdruk","Geschatte uren en weekcapaciteit.",()=>v115OpenWorkload(project));
+  menuOption("Automatiseringen","Acties bij het afronden van taken.",()=>openFlowAutomation(project));
+  menuOption("Prullenbak","Herstel verwijderde items.",()=>v115OpenTrash(project));
+  menuOption("Activiteitenlogboek","Bekijk wijzigingen en auteurs.",()=>openFlowActivity(project));
+  menuOption("Opslaan als sjabloon","Herbruikbare projectstructuur.",()=>v112SaveTemplate(project));
   const footer=element("div","delete-confirm-footer");footer.appendChild(actionButton("Sluiten",()=>dialog.close(),"small-button"));dialog.append(list,footer);
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }
@@ -556,14 +583,15 @@ function openGroupSettings(project,group){
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }
 async function removeTaskGroup(project,group){
+  const user=currentUser;
   if(!canSeeProject(project)||!project.groups.includes(group)||project.groups.length<=1){showSiteNotice("Er moet altijd minstens één groep overblijven.");return;}
   const affected=project.tasks.filter(t=>t.group===group);
   let moveTo=null;
   if(!affected.length){
-    if(!await confirmDelete("Groep verwijderen?","De lege groep ‘"+group+"’ wordt verwijderd."))return;
+    if(!await confirmDelete("Groep verwijderen?","De lege groep ‘"+group+"’ gaat naar de prullenbak."))return;
   }else{
     moveTo=await new Promise(resolve=>{
-      const dialog=siteDialog("Groep verwijderen","Verplaats eerst alle "+affected.length+" taken (inclusief archief) uit ‘"+group+"’. Subitems, opmerkingen en bestanden blijven behouden.","!");
+      const dialog=siteDialog("Groep verwijderen","Verplaats eerst alle "+affected.length+" taken (inclusief archief) uit ‘"+group+"’. Subitems, opmerkingen en bestanden blijven behouden. De groep kan via de prullenbak worden hersteld.","!");
       const form=element("form","site-prompt-form");
       const label=element("label","calm-form-label","Taken verplaatsen naar");
       const select=premiumSelect("",project.groups.filter(g=>g!==group).map(g=>[g,g]));
@@ -575,12 +603,13 @@ async function removeTaskGroup(project,group){
     });
     if(!moveTo||!project.groups.includes(moveTo)||moveTo===group)return;
   }
-  if(!canSeeProject(project)||!project.groups.includes(group)||project.groups.length<=1)return;
-  const before=project.groups;const beforeOwners=project.groupOwners;
+  if(!v115Accessible(project,user)||!project.groups.includes(group)||project.groups.length<=1)return;
+  if(project.tasks.filter(t=>t.group===group).some(t=>!affected.includes(t))||affected.some(t=>t.group!==group||!project.tasks.includes(t)))return;
+  const before=project.groups;const beforeOwners=project.groupOwners;const oldTrash=project.trash;project.trash=[...v115Trash(project),v115RecordGroup(project,group,before.indexOf(group),beforeOwners[group],affected,moveTo)];
   affected.forEach(t=>{t.group=moveTo;});
   project.groups=before.filter(g=>g!==group);project.groupOwners=Object.assign(Object.create(null),beforeOwners);delete project.groupOwners[group];
   const oldRule=project.completionAutomation;if(oldRule?.group===group)project.completionAutomation={...oldRule,group:""};
-  if(!saveProjects()){project.groups=before;project.groupOwners=beforeOwners;if(oldRule===undefined)delete project.completionAutomation;else project.completionAutomation=oldRule;affected.forEach(t=>{t.group=group;});return;}
+  if(!saveProjects()){project.groups=before;project.groupOwners=beforeOwners;if(oldTrash===undefined)delete project.trash;else project.trash=oldTrash;if(oldRule===undefined)delete project.completionAutomation;else project.completionAutomation=oldRule;affected.forEach(t=>{t.group=group;});return;}
   collapsedGroups.delete(project.id+"|"+group);
   render();
 }
@@ -654,8 +683,8 @@ function initCalmControls(){
   const toggle=document.getElementById("board-filter-toggle");toggle.addEventListener("click",()=>{boardFiltersOpen=!boardFiltersOpen;renderBoardFilterState(visibleTasks().length);});
   document.getElementById("board-filter-clear").addEventListener("click",()=>document.getElementById("premium-clear-filters").click());
   document.getElementById("board-settings-button").addEventListener("click",openBoardSettings);
-  document.getElementById("sidebar-toggle").addEventListener("click",()=>{const c=homeConfig();c.sidebarCollapsed=!c.sidebarCollapsed;saveHome();applySidebarPreference();});
-  applySidebarPreference();
+  document.getElementById("sidebar-toggle").addEventListener("click",toggleFlowsSidebar);
+  initMobileNavigation();applySidebarPreference();
 }
 
 /* ─── Flows 1.9: direct manipulation without losing content ─── */
@@ -701,7 +730,8 @@ function flowDescriptorAllowed(desc){
   if(desc.kind==="workspace")return !sidebarQuery.trim()&&personalWorkspaces().some(w=>w.id===desc.id);
   if(desc.kind==="project")return !workspaceProjectQuery.trim()&&projects.some(p=>p.id===desc.id&&p.workspaceId===desc.workspaceId&&canSeeProject(p));
   const p=flowProject(desc);if(!p||getProject()?.id!==p.id)return false;
-  if(desc.kind==="view"||desc.kind==="column")return true;
+  if(desc.kind==="view")return true;
+  if(desc.kind==="column")return activeView==="table"&&!["task","actions"].includes(desc.id)&&visibleBoardColumns().some(([key])=>key===desc.id);
   if(activeView!=="table"||boardFilterCount()||document.getElementById("search").value.trim())return false;
   if(desc.kind==="group")return p.groups.includes(desc.id);
   if(desc.kind==="task")return p.tasks.some(t=>t.id===desc.id&&!t.archived);
@@ -713,6 +743,7 @@ function flowCompatible(source,target){
   if(source.kind==="workspace")return target.kind==="workspace";
   if(source.kind==="project")return target.kind==="project"&&source.workspaceId===target.workspaceId;
   if(source.projectId!==target.projectId)return false;
+  if(source.kind==="column")return target.kind==="column"&&v115ColumnPartition(flowProject(source),source.id)===v115ColumnPartition(flowProject(source),target.id);
   if(source.kind==="task")return target.kind==="task"||target.kind==="group";
   if(source.kind==="subitem")return target.kind==="subitem"&&source.taskId===target.taskId&&source.parentId===target.parentId;
   return source.kind===target.kind;
@@ -807,7 +838,7 @@ function flowNeighbors(d){
   if(d.kind==="group")return p.groups;
   if(d.kind==="task"){const t=p.tasks.find(t=>t.id===d.id);return p.tasks.filter(x=>!x.archived&&x.group===t?.group).map(x=>x.id);}
   if(d.kind==="subitem")return flowParent(p,d)?.subitems.map(t=>t.id)||[];
-  if(d.kind==="column")return visibleBoardColumns().map(([k])=>k).filter(k=>!["task","actions"].includes(k));
+  if(d.kind==="column")return visibleBoardColumns().map(([k])=>k).filter(k=>!["task","actions"].includes(k)&&v115ColumnPartition(p,k)===v115ColumnPartition(p,d.id));
   if(d.kind==="view")return flowViewOrder(p.id);
   return [];
 }
@@ -818,7 +849,7 @@ function flowNudge(d,direction){
 }
 function flowMoveMenu(d,label,horizontal=false){
   if(!flowDescriptorAllowed(d)){flowToast("Wis filters of zoektermen om de bordvolgorde te wijzigen.");return;}
-  const dialog=siteDialog("Verplaatsen",label+" · sleep of gebruik de opties hieronder.","↕");
+  const dialog=siteDialog("Verplaatsen",label+" · sleep of gebruik de opties hieronder."+ (d.kind==="column"?" Gebruik het kolommenu om vaste kolommen los te maken of extra kolommen vast te zetten.":""),"↕");
   const list=element("div","calm-menu");
   const ids=flowNeighbors(d);const i=ids.indexOf(d.id);
   const up=actionButton(horizontal?"Naar links":"Omhoog",()=>{dialog.close();flowNudge(d,-1);},"calm-menu-option");up.disabled=i<=0;
@@ -868,6 +899,7 @@ function flowDropTarget(node,d,horizontal=false){
   node.addEventListener("dragover",e=>{
     if(!flowCompatible(flowDragState,d))return;
     e.preventDefault();e.stopPropagation();if(e.dataTransfer)e.dataTransfer.dropEffect="move";
+    if(d.kind==="column"){for(const other of document.querySelectorAll(".flow-drop-before"))if(other!==node)other.classList.remove("flow-drop-before");for(const other of document.querySelectorAll(".flow-drop-after"))if(other!==node)other.classList.remove("flow-drop-after");}
     const pos=getPosition(e);node.classList.toggle("flow-drop-before",pos==="before");node.classList.toggle("flow-drop-after",pos==="after");
   });
   node.addEventListener("dragleave",e=>{
@@ -1058,12 +1090,12 @@ function navWorkspaceExpanded(id){
 }
 function expandNavWorkspace(id){
   const c=homeConfig();if(!Array.isArray(c.expandedWorkspaceIds))c.expandedWorkspaceIds=[];
-  if(!c.expandedWorkspaceIds.includes(id)){c.expandedWorkspaceIds.push(id);saveHome();}
+  if(!c.expandedWorkspaceIds.includes(id)){const old=c.expandedWorkspaceIds;c.expandedWorkspaceIds=[...old,id];if(!saveHome())c.expandedWorkspaceIds=old;}
 }
 function toggleNavWorkspace(id){
   const c=homeConfig();
   const old=Array.isArray(c.expandedWorkspaceIds)?c.expandedWorkspaceIds:[...expandedWorkspaces];
-  c.expandedWorkspaceIds=old.includes(id)?old.filter(x=>x!==id):[...old,id];saveHome();
+  c.expandedWorkspaceIds=old.includes(id)?old.filter(x=>x!==id):[...old,id];if(!saveHome()){c.expandedWorkspaceIds=old;return;}
   const root=Array.from(document.querySelectorAll(".nav-workspace-root")).find(x=>x.dataset.workspaceId===id);
   if(!root){renderProjects();return;}
   const opened=c.expandedWorkspaceIds.includes(id);
@@ -1073,6 +1105,7 @@ function toggleNavWorkspace(id){
   chevron.setAttribute("aria-label",chevron.title+" · "+workspaceName(id));
 }
 function renderWorkspaceNav(){
+  v115RenderFavorites();
   const list=document.getElementById("project-list");list.replaceChildren();
   const q=sidebarQuery.trim().toLowerCase();
   for(const w of personalWorkspaces()){
@@ -1391,9 +1424,10 @@ function renderBreadcrumb(workspace=null,project=null){
  loc.append(actionButton(workspace.name,()=>switchWorkspace(workspace.id),"breadcrumb-link"),element("span","crumb-separator","›"),element("span","breadcrumb-current",project.name));
 }
 function updateBoardTitleMetrics(){
+ v115UpdateFavoriteButton();
  const project=getProject(),info=document.getElementById("board-context-progress"),gear=document.getElementById("board-context-settings");
  const visible=!homeMode&&project&&workspaceOpenProjectId===project.id;
- info.hidden=!visible;gear.hidden=!visible;
+ info.hidden=!visible;gear.hidden=true; // Projectbeheer staat nu in hetzelfde bordmenu.
  if(visible){const m=workspaceMetrics(project);info.textContent=m.tasks.length+" taken · "+m.done+" afgerond · "+m.progress+"%";}
 }
 const boardDefaultWidths={task:340,people:155,status:150,priority:120,deadline:165,files:100,comments:114,actions:84};
@@ -1406,21 +1440,14 @@ function widthConfig(){
 }
 function v113DefaultWidth(key){const custom=v113Column(getProject(),key);return boardDefaultWidths[key]??(custom?v113ColumnTypes[custom.type][1]:150);}
 function v113MinWidth(key){return boardMinWidths[key]??80;}
-function columnWidth(key){const v=Number(widthConfig()[key]);return Number.isFinite(v)&&v>0?Math.max(v113MinWidth(key),Math.min(850,v)):v113DefaultWidth(key);}
+function columnWidth(key){const v=v115ColumnWidthValue(getProject(),key);return Number.isFinite(v)&&v>0?Math.max(v113MinWidth(key),Math.min(850,v)):v113DefaultWidth(key);}
 function applyColumnWidths(){
  const group=document.getElementById("board-colgroup"),table=document.getElementById("task-list")?.parentNode;
  if(!group||!table)return;
  let total=0;for(const col of Array.from(group.children)){const w=columnWidth(col.dataset.columnKey);if(!w)continue;col.style.width=w+"px";total+=w;}
- table.style.width=total+"px";table.style.minWidth=total+"px";
+ table.style.width=total+"px";table.style.minWidth=total+"px";v115ApplyPinnedCells();
 }
-function makeColumnResize(key,label){
- const handle=element("span","column-resize");handle.tabIndex=0;handle.setAttribute("role","separator");handle.setAttribute("aria-orientation","vertical");handle.setAttribute("aria-label","Breedte "+label+" aanpassen");handle.title="Sleep om de breedte aan te passen · dubbelklik voor standaard";
- const set=(w,persist)=>{const widths=widthConfig();widths[key]=Math.max(v113MinWidth(key),Math.min(850,Math.round(w)));applyColumnWidths();handle.setAttribute("aria-valuenow",String(widths[key]));if(persist)saveHome();};
- handle.setAttribute("aria-valuemin",String(v113MinWidth(key)));handle.setAttribute("aria-valuemax","850");handle.setAttribute("aria-valuenow",String(columnWidth(key)));
- handle.addEventListener("pointerdown",e=>{if(e.button!==undefined&&e.button!==0)return;e.preventDefault();e.stopPropagation();const start=e.clientX,w=columnWidth(key);handle.setPointerCapture?.(e.pointerId);document.body.classList.add("resizing-columns");const move=ev=>set(w+ev.clientX-start,false);const end=()=>{handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",end);handle.removeEventListener("pointercancel",end);document.body.classList.remove("resizing-columns");saveHome();};handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",end);handle.addEventListener("pointercancel",end);});
- handle.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();set(columnWidth(key)+(e.key==="ArrowLeft"?-12:12),true);}});
- handle.addEventListener("dblclick",e=>{e.preventDefault();set(v113DefaultWidth(key),true);});return handle;
-}
+function makeColumnResize(key,label){return v115MakeColumnResize(key,label);}
 function statusPalette(project,target,parent=null){
  const label=stepOptions(project).find(([key])=>key===target.status)?.[1]||target.status;
  const button=actionButton(label,()=>openStatusPalette(project,target,parent),"status status-palette-button "+stepClass(target.status));
@@ -1480,7 +1507,7 @@ function flowAuditSnapshot(project) {
       fields:{Naam:node.name,Status:stepOptions(project).find(([id])=>id===node.status)?.[1]||node.status,
         Deadline:node.date||"",Startdatum:node.startDate||"",
         Afhankelijkheden:JSON.stringify(Array.isArray(node.dependsOn)?node.dependsOn:[]),
-        ...(depth===0?{Verantwoordelijken:taskOwners(node).join(", "),Prioriteit:premiumFieldValue(project,"priority",node.priority),Groep:node.group,Archief:node.archived?"Gearchiveerd":"Actief"}:{Verantwoordelijken:v113HasExplicitOwners(node)?(taskOwners(node).join(", ")||"Niemand"):"Overgenomen"}),
+        ...(depth===0?{Herhaling:v115RecurrenceText(node),Vervolg:node.recurrenceGeneratedId?"Aangemaakt":"",Verantwoordelijken:taskOwners(node).join(", "),Prioriteit:premiumFieldValue(project,"priority",node.priority),Groep:node.group,Archief:node.archived?"Gearchiveerd":"Actief"}:{Verantwoordelijken:v113HasExplicitOwners(node)?(taskOwners(node).join(", ")||"Niemand"):"Overgenomen"}),
         "Eigen velden":v113AllDefinitions(project).map(c=>[c,v114AuditValue(project,task,node,c)]).filter(([,v])=>v!=="").map(([c,v])=>c.name+": "+v).join(" · "),
         Updates:(node.comments||[]).length,Bestanden:(node.attachments||[]).length},
       description:typeof node.description==="string"?node.description:"",
@@ -1494,6 +1521,7 @@ function flowAuditSnapshot(project) {
     "Groepsverantwoordelijken":JSON.stringify(project.groupOwners||{}),
     "Statusopties":stepOptions(project).map(([k,v])=>v).join(" · "),
     "Kolomtitels":JSON.stringify(project.columnLabels||{}),
+    "Standaardkolommen verwijderd":v114RemovedStandard(project).map(k=>project.columnLabels[k]||tableColumns.find(([id])=>id===k)?.[1]||k).join(" · "),
     "Eigen kolommen":JSON.stringify(project.customColumns||[]),
     "Automatisch archiveren":flowCompletionRules(project).archive?"Aan":"Uit",
     "Automatisch verplaatsen":flowCompletionRules(project).group||"Uit"};
@@ -1534,7 +1562,7 @@ function stageFlowAudit(automationChanges=[]){
       for(const [key,val] of Object.entries(next.fields))if(prev.fields[key]!==val){add(key,project.name,"",key==="Werkruimte"?workspaceName(prev.fields[key]):prev.fields[key],key==="Werkruimte"?workspaceName(val):val);}
       for(const [id,n] of next.nodes){
         const p=prev.nodes.get(id),kind=n.depth?"Subtaak":"Taak";
-        if(!p){add(kind+" aangemaakt",n.name,n.taskId,"","");continue;}
+        if(!p){const movedFrom=v115OpsAuditMove(project,n,"in");add(movedFrom!==null?kind+" verplaatst uit project":kind+" aangemaakt",n.name,n.taskId,movedFrom||"",movedFrom!==null?project.name:"");continue;}
         for(const [key,val] of Object.entries(n.fields)){
           if(key==="Updates"||key==="Bestanden"||val===p.fields[key])continue;
           if(key==="Afhankelijkheden"){
@@ -1551,7 +1579,7 @@ function stageFlowAudit(automationChanges=[]){
           if(removed)add(name+(removed>1?"en verwijderd":" verwijderd"),n.name,n.taskId,"",removed);
         }
       }
-      for(const [id,n] of prev.nodes)if(!next.nodes.has(id))add((n.depth?"Subtaak":"Taak")+" verwijderd",n.name,n.taskId,"","");
+      for(const [id,n] of prev.nodes)if(!next.nodes.has(id)){const movedTo=v115OpsAuditMove(project,n,"out"),kind=n.depth?"Subtaak":"Taak";add(movedTo!==null?kind+" verplaatst naar project":kind+" verwijderd",n.name,n.taskId,movedTo!==null?project.name:"",movedTo||"");}
       for(const c of automationChanges.filter(c=>c.project===project))add("Automatisering",c.task.name,c.task.id,"",c.actions.join(" · "),"Vecta Flows");
     }
     if(events.length){
@@ -1650,7 +1678,7 @@ function stageNotificationChanges(){
             const prefs=notificationPrefs(user);
             if(prefs.assignment&&(direct||previous?.direct)&&!previous?.owners.includes(user))
               entries.push({kind:"assignment",recipient:user,nodeId:node.id,actor:currentUser,createdAt:now,id:newId()});
-            if(prefs.status&&previous&&(previous.node.status||(previous.node.done?"done":"todo"))!==node.status){
+            if(prefs.status&&previous&&!v115OpsTransferContext?.ids.has(node.id)&&(previous.node.status||(previous.node.done?"done":"todo"))!==node.status){
               const from=stepOptions(project).find(([id])=>id===(previous.node.status||(previous.node.done?"done":"todo")))?.[1]||"Onbekend";
               const to=stepOptions(project).find(([id])=>id===node.status)?.[1]||String(node.status);
               entries.push({kind:"status",recipient:user,nodeId:node.id,actor:currentUser,createdAt:now,id:newId(),from,to});
@@ -1775,7 +1803,7 @@ function v112TemplateSnapshot(project,name){
  const customSteps=stepOptions(project).filter(([id])=>id.startsWith("step-")).map(([,label])=>String(label).slice(0,60));
  const defaultLabels=Object.fromEntries(stepOptions(project).filter(([id])=>!id.startsWith("step-")).map(([id,label])=>[id,String(label).slice(0,60)]));
  const columnLabels={};for(const [key,val] of Object.entries(project.columnLabels||{}))if(typeof val==="string")Object.defineProperty(columnLabels,key,{value:val.slice(0,80),enumerable:true});
- return {id:newId(),name,sourceWorkspaceId:source.id,sourcePrivate:source.visibility==="private",groups:[...project.groups],steps:customSteps,stepLabels:defaultLabels,columnLabels,customColumns:v113TemplateColumns(project),tasks:project.tasks.filter(t=>!t.archived).map(t=>({...v112TemplateTree(t),group:t.group}))};
+ return {id:newId(),name,sourceWorkspaceId:source.id,sourcePrivate:source.visibility==="private",groups:[...project.groups],steps:customSteps,stepLabels:defaultLabels,columnLabels,removedStandardColumns:v114RemovedStandard(project),customColumns:v113TemplateColumns(project),tasks:project.tasks.filter(t=>!t.archived).map(t=>({...v112TemplateTree(t),group:t.group}))};
 }
 function v112SaveTemplate(project){
  if(!projects.includes(project)||!canSeeProject(project))return;
@@ -1821,7 +1849,7 @@ function v112ApplySelectedTemplate(project,workspace){
  project.groups=[...new Set(t.groups.filter(g=>typeof g==="string"&&g.trim()))];if(!project.groups.length)project.groups=["Algemeen"];
  project.steps=(Array.isArray(t.steps)?t.steps:[]).filter(s=>typeof s==="string").map(label=>({id:"step-"+newId(),label}));
  project.stepLabels={};for(const id of ["todo","working","done","blocked"])if(typeof t.stepLabels?.[id]==="string")project.stepLabels[id]=t.stepLabels[id];
- project.columnLabels={...t.columnLabels};project.groupOwners=Object.create(null);project.customColumns=v113CloneTemplateColumns(t);
+ project.columnLabels={...t.columnLabels};project.removedStandardColumns=v114CleanRemovedStandard(t.removedStandardColumns);project.groupOwners=Object.create(null);project.customColumns=v113CloneTemplateColumns(t);
  const subtree=(node,depth)=>({id:newId(),name:String(node.name||"Naamloze subtaak"),status:"todo",done:false,date:"",comments:[],subitems:depth<maxSubitemDepth?(node.subitems||[]).map(child=>subtree(child,depth+1)):[]});
  project.tasks=t.tasks.map(node=>({id:newId(),name:String(node.name||"Naamloze taak"),group:project.groups.includes(node.group)?node.group:project.groups[0],owner:"",owners:[],status:"todo",priority:["low","normal","high","urgent"].includes(node.priority)?node.priority:"normal",date:"",description:"",subitems:(node.subitems||[]).map(sub=>subtree(sub,1)),comments:[],attachments:[],archived:false}));
  return true;
@@ -1893,10 +1921,11 @@ function planEntries(project){
   return rows;
 }
 function planDependencies(node){return Array.isArray(node.dependsOn)?[...new Set(node.dependsOn.filter(id=>typeof id==="string"&&id))]:[];}
+let flowRenderPlanCache=null;
 function planDependencyState(project,node){
-  if(!planDependencies(node).length)return [];
-  const byId=new Map(planEntries(project).map(row=>[row.node.id,row]));
-  return planDependencies(node).map(id=>{const row=byId.get(id);return {id,row,done:row?.node.status==="done",missing:!row,label:row?.label||"Verwijderde of verplaatste taak"};});
+  const ids=planDependencies(node);if(!ids.length)return [];
+  let byId=flowRenderPlanCache?.get(project);if(!byId){byId=new Map(planEntries(project).map(row=>[row.node.id,row]));flowRenderPlanCache?.set(project,byId);}
+  return ids.map(id=>{const row=byId.get(id);return {id,row,done:row?.node.status==="done",missing:!row,label:row?.label||"Verwijderde of verplaatste taak"};});
 }
 function planCanDepend(project,node,id){
   const entries=planEntries(project),byId=new Map(entries.map(row=>[row.node.id,row]));
@@ -1923,7 +1952,7 @@ function planBadge(project,node,callback){
 function planSummary(project,task,node=task){
   const panel=element("div","plan-summary"),heading=element("div","plan-summary-head");heading.append(element("strong","",node===task?"Planning & afhankelijkheden":"Planning subitem"));
   const editor=actionButton(task.archived?"Bekijken":"Bewerken",()=>planEditor(project,task,node),"small-button plan-edit-button");editor.setAttribute("aria-label","Planning "+node.name+" "+(task.archived?"bekijken":"bewerken"));heading.appendChild(editor);panel.appendChild(heading);
-  const period=element("span","plan-summary-date",(node.startDate?"Start: "+node.startDate:"Geen startdatum")+" · "+(node.date?"Deadline: "+node.date:"Geen deadline"));panel.appendChild(period);
+  const period=element("span","plan-summary-date",(node.startDate?"Start: "+node.startDate:"Geen startdatum")+" · "+(node.date?"Deadline: "+node.date:"Geen deadline"));panel.appendChild(period);panel.appendChild(v115EstimateControl(project,task,node));
   const deps=planDependencyState(project,node);if(deps.length){const list=element("div","plan-dependency-brief");for(const dep of deps){const label=element("span",dep.done?"plan-dependency-done":"plan-dependency-open",(dep.done?"✓ ":"○ ")+dep.label);list.appendChild(label);}panel.appendChild(list);}
   return panel;
 }
@@ -2212,9 +2241,9 @@ function v113AllDefinitions(project){
 function v113ColumnDefinitions(project){return v113AllDefinitions(project).filter(c=>!c.archived);}
 function v113ColumnOptions(c){const seen=new Set();return (Array.isArray(c?.options)?c.options:[]).filter(o=>o&&typeof o.id==="string"&&o.id.startsWith("choice-")&&!seen.has(o.id)&&seen.add(o.id)&&typeof o.label==="string");}
 function v113Column(project,key){return v113AllDefinitions(project).find(c=>c.id===key);}
-function v113HiddenColumns(project){const map=homeConfig().hiddenCustomColumns;const ids=map&&typeof map==="object"&&!Array.isArray(map)&&Array.isArray(map[project?.id])?map[project.id]:[];return ids.filter(id=>typeof id==="string");}
+function v113HiddenColumns(project){const map=homeConfig().hiddenCustomColumns;const ids=map&&typeof map==="object"&&!Array.isArray(map)&&Array.isArray(map[project?.id])?map[project.id]:[];return ids.filter(id=>typeof id==="string"&&!["task","actions"].includes(id));}
 function v113SetHidden(project,id,hidden){
- if(!canSeeProject(project)||!v113ColumnDefinitions(project).some(c=>c.id===id))return false;
+ if(!projects.includes(project)||!canSeeProject(project)||!v114HideableColumn(project,id))return false;
  const cfg=homeConfig(),before=cfg.hiddenCustomColumns;const old=v113HiddenColumns(project);cfg.hiddenCustomColumns={...(before&&typeof before==="object"&&!Array.isArray(before)?before:{}),[project.id]:hidden?[...new Set([...old,id])]:old.filter(x=>x!==id)};
  if(!saveHome()){cfg.hiddenCustomColumns=before;return false;}renderTasks();return true;
 }
@@ -2258,9 +2287,10 @@ function v113ColumnControl(project,task,node,column,locked=false,fromDetail=fals
  });wrap.appendChild(input);if(link)wrap.appendChild(link);return wrap;
 }
 function v113ColumnCell(project,task,node,column){const td=element("td","v113-custom-cell");td.dataset.customColumnId=column.id;td.appendChild(v113ColumnControl(project,task,node,column));return td;}
+const flowExtraFieldOpen=new Map();
 function v113DetailFields(project,task,node=task){
- const columns=v113ColumnDefinitions(project);const root=element("div","v113-detail-custom");if(!columns.length){root.hidden=true;return root;}
- if(node===task)root.append(element("h4","","Eigen velden"));
+ const columns=v113ColumnDefinitions(project),key=currentUser+"|"+project.id+"|"+task.id;const root=element(node===task?"details":"div","v113-detail-custom");if(!columns.length){root.hidden=true;return root;}
+ if(node===task){root.open=flowExtraFieldOpen.has(key)?flowExtraFieldOpen.get(key):columns.length<=4;const summary=element("summary","flows-extra-fields-summary");summary.append(element("strong","","Eigen velden"),element("span","muted",columns.length+" velden"));root.append(summary);root.addEventListener("toggle",()=>flowExtraFieldOpen.set(key,root.open));}
  const grid=element("div","v113-custom-grid");for(const c of columns){const label=element("label","v113-custom-label",c.name);label.appendChild(v113ColumnControl(project,task,node,c,task.archived,true));grid.appendChild(label);}root.appendChild(grid);return root;
 }
 function v113ColumnNameAvailable(project,name,ignoreId){const q=name.trim().toLocaleLowerCase("nl-NL");return ![...tableColumns.map(([key,title])=>({id:key,name:project.columnLabels[key]||title})),...v113AllDefinitions(project)].some(c=>c.id!==ignoreId&&c.name.trim().toLocaleLowerCase("nl-NL")===q);}
@@ -2286,12 +2316,34 @@ function v113ColumnEditor(project,existing=null,onSaved=()=>{},preferredType=nul
  });dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();name.focus();
 }
 function v113ManageColumns(project){
- if(!canSeeProject(project))return;const dialog=siteDialog("Eigen kolommen",project.name+" · voeg velden toe of pas ze aan. Verwijderde kolommen blijven herstelbaar; verborgen kolommen zijn alleen verborgen voor jou.","▥");dialog.classList.add("v113-column-dialog");const list=element("div","v113-column-manager");dialog.appendChild(list);
- const paint=()=>{list.replaceChildren();const all=v113AllDefinitions(project),hidden=v113HiddenColumns(project);if(!all.length)list.appendChild(element("p","muted","Nog geen eigen kolommen."));for(const col of all){const row=element("div","v113-column-manager-row");const copy=element("div");copy.append(element("strong","",col.name),element("small","",v113ColumnTypes[col.type][0]+(col.archived?" · Verwijderd":hidden.includes(col.id)?" · Persoonlijk verborgen":"")));row.appendChild(copy);const actions=element("div","v113-column-actions");if(col.archived){actions.appendChild(actionButton("Herstellen",()=>{if(v113SaveDefinition(project,{...col,archived:false}))paint();}));}else{
-   actions.append(actionButton("Wijzigen",()=>v113ColumnEditor(project,col,paint)),actionButton(hidden.includes(col.id)?"Tonen":"Verbergen",()=>{if(v113SetHidden(project,col.id,!hidden.includes(col.id)))paint();}));
-   actions.appendChild(actionButton("Verwijderen",async()=>{if(!await confirmSite("Kolom verwijderen?","De kolom verdwijnt voor iedereen; alle ingevulde waarden blijven behouden en worden bij herstellen opnieuw zichtbaar.","Kolom verwijderen",true))return;if(v113SaveDefinition(project,{...col,archived:true}))paint();},"small-button danger-button"));
-  }row.appendChild(actions);list.appendChild(row);}};
- paint();const foot=element("div","delete-confirm-footer");foot.append(actionButton("Sluiten",()=>dialog.close()),actionButton("+ Kolom toevoegen",()=>v114ColumnLibrary(project,paint),"primary"));dialog.appendChild(foot);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+ if(!canSeeProject(project))return;
+ const dialog=siteDialog("Kolommen beheren",project.name+" · Verwijderde kolommen zijn herstelbaar. Persoonlijk verborgen kolommen veranderen alleen jouw bordweergave.","▥");
+ dialog.classList.add("v113-column-dialog","v114-column-manager-dialog");
+ const list=element("div","v113-column-manager");dialog.append(list);
+ const user=currentUser;
+ const paint=()=>{
+  list.replaceChildren();if(user!==currentUser||!canSeeProject(project)){dialog.close();return;}
+  const heading=title=>list.append(element("h3","v114-column-section",title));
+  const rowFor=(key,name,type,removed)=>{
+    const row=element("div","v113-column-manager-row");row.dataset.columnId=key;
+    const hidden=v113HiddenColumns(project).includes(key),compact=compactBoardEnabled()&&["files","comments"].includes(key);
+    const copy=element("div");copy.append(element("strong","",name),element("small","muted",type+(removed?" · Verwijderd uit bord":hidden?" · Persoonlijk verborgen":compact?" · Compacte weergave":" · Zichtbaar")));
+    const actions=element("div","v113-column-actions");
+    if(removed)actions.append(actionButton("Herstellen",()=>{if(v114RestoreColumn(project,key))paint();},"small-button"));
+    else{
+      actions.append(actionButton("Wijzigen",()=>{const c=v113Column(project,key);if(c)v113ColumnEditor(project,c,paint);else {dialog.close();renameColumn(key,tableColumns.find(([k])=>k===key)?.[1]||name);}},"small-button"));
+      const show=hidden||compact;actions.append(actionButton(show?"Tonen":"Verbergen",()=>{if(show?v114ShowColumn(project,key):v113SetHidden(project,key,true))paint();},"small-button"));
+      actions.append(actionButton("Verwijderen",async()=>{if(await v114RemoveColumn(project,key,user))paint();},"small-button danger-button"));
+    }
+    row.append(copy,actions);list.append(row);
+  };
+  heading("Standaardkolommen");list.append(element("p","muted","Taaknaam en acties blijven altijd beschikbaar. Andere standaardvelden kunnen uit de tabel verdwijnen; bestaande gegevens blijven in taakdetails."));
+  for(const [key,title] of tableColumns.filter(([key])=>v114StandardKeys().includes(key)))rowFor(key,project.columnLabels[key]||title,"Standaard",v114RemovedStandard(project).includes(key));
+  heading("Eigen kolommen");
+  const all=v113AllDefinitions(project);if(!all.length)list.append(element("p","muted","Nog geen eigen kolommen."));
+  for(const col of all)rowFor(col.id,col.name,v113ColumnTypes[col.type][0],!!col.archived);
+ };
+ paint();const foot=element("div","delete-confirm-footer");foot.append(actionButton("Sluiten",()=>dialog.close()),actionButton("+ Kolom toevoegen",()=>v114ColumnLibrary(project,paint),"primary"));dialog.append(foot);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
 }
 function v113TemplateColumns(project){return v113ColumnDefinitions(project).map(c=>({id:c.id,name:c.name,type:c.type,...(c.type==="choice"?{multiple:c.multiple===true}:{}),options:v113ColumnOptions(c).filter(o=>!o.archived).map(o=>o.label),...(v114Type(c.type)?.template?.(c)||{})}));}
 function v113CloneTemplateColumns(template){
@@ -2325,7 +2377,7 @@ function v113CaptureView(project=getProject()){
   const filters=Object.fromEntries(Object.entries(v113ViewFilters).map(([field,id])=>[field,String(document.getElementById(id).value||"")]));
   const columnOrder=v113ViewColumns(project),columnWidths=Object.create(null);
   for(const key of columnOrder){const width=Number(columnWidth(key));if(Number.isFinite(width)&&width>0)columnWidths[key]=width;}
-  return {version:1,view:flowViewIds.includes(activeView)?activeView:"table",query:String(document.getElementById("search").value||"").slice(0,1000),filters,compact:compactBoardEnabled(),columnOrder,columnWidths,hiddenCustomColumns:v113ViewHiddenColumns(project).filter(id=>columnOrder.includes(id))};
+  return {version:1,view:flowViewIds.includes(activeView)?activeView:"table",query:String(document.getElementById("search").value||"").slice(0,1000),filters,compact:compactBoardEnabled(),columnOrder,columnWidths,pinnedColumns:v115PinnedColumns(project),hiddenCustomColumns:v113ViewHiddenColumns(project).filter(id=>columnOrder.includes(id))};
 }
 function v113SavedViews(project=getProject()){
   if(!v113ViewCanManage(project))return [];
@@ -2356,7 +2408,7 @@ function v113RenameView(project,id,name){
 function v113DeleteView(project,id){const views=v113SavedViews(project);return views.some(v=>v.id===id)&&v113SaveViewList(project,views.filter(v=>v.id!==id));}
 function v113ViewApplyState(project,state){
   if(!v113ViewCanManage(project)||!state||typeof state!=="object")return {ok:false,adapted:false};
-  const cfg=homeConfig(),fields=["columnOrder","columnWidths","hiddenCustomColumns","boardDetailsByProject"],before=Object.fromEntries(fields.map(field=>[field,cfg[field]]));
+  const cfg=homeConfig(),fields=["columnOrder","columnWidths","hiddenCustomColumns","boardDetailsByProject","pinnedColumns"],before=Object.fromEntries(fields.map(field=>[field,cfg[field]]));
   const known=v113ViewColumns(project),knownSet=new Set(known),storedKeys=Array.isArray(state.columnOrder)?[...new Set(state.columnOrder.filter(key=>typeof key==="string"))]:[];let adapted=storedKeys.some(key=>!knownSet.has(key));
   // New columns are not discarded; unavailable/deleted columns are ignored.
   const order=[...storedKeys.filter(key=>knownSet.has(key)),...known.filter(key=>!storedKeys.includes(key))];
@@ -2365,8 +2417,13 @@ function v113ViewApplyState(project,state){
   const widths=Object.create(null),currentWidths=v113ViewProjectValue(cfg,"columnWidths",project.id)||{};
   for(const key of known){const width=Number(storedKeys.includes(key)?(Object.hasOwn(capturedWidths,key)?capturedWidths[key]:NaN):currentWidths[key]);if(Number.isFinite(width)&&width>0)widths[key]=Math.max(50,Math.min(850,Math.round(width)));}
   v113ViewSetProjectValue(cfg,"columnWidths",project.id,widths);
+  // Old named layouts predate pins; applying them leaves current pin settings alone.
+  if(Array.isArray(state.pinnedColumns)){
+    const selected=new Set(state.pinnedColumns),prev=v115PinnedColumns(project);
+    v113ViewSetProjectValue(cfg,"pinnedColumns",project.id,v115NormalizePins(project,[...state.pinnedColumns,...prev.filter(key=>!storedKeys.includes(key)&&!selected.has(key))]));
+  }
   const savedHidden=Array.isArray(state.hiddenCustomColumns)?state.hiddenCustomColumns:[],currentHidden=v113ViewHiddenColumns(project);
-  const availableCustom=known.filter(key=>key.startsWith("custom-"));
+  const availableCustom=known.filter(key=>v114HideableColumn(project,key));
   v113ViewSetProjectValue(cfg,"hiddenCustomColumns",project.id,availableCustom.filter(key=>storedKeys.includes(key)?savedHidden.includes(key):currentHidden.includes(key)));
   if(typeof state.compact==="boolean")v113ViewSetProjectValue(cfg,"boardDetailsByProject",project.id,!state.compact);
   if(!saveHome()){for(const field of fields){if(before[field]===undefined)delete cfg[field];else cfg[field]=before[field];}return {ok:false,adapted:false};}
@@ -2391,6 +2448,7 @@ function v113ViewDescription(state){
   if(filterCount)labels.push(filterCount+(filterCount===1?" filter":" filters"));
   if(state.filters?.sort)labels.push("Sortering");
   labels.push(state.compact===false?"Uitgebreide kolommen":"Compacte kolommen");
+  if(Array.isArray(state.pinnedColumns)&&state.pinnedColumns.length)labels.push("Vaste kolommen");
   return (v113ViewLabels[state.view]||"Tabel")+" · "+labels.join(" · ");
 }
 function v113OpenSavedViews(project=getProject()){
@@ -3016,3 +3074,740 @@ function v114OpenRelations(project,task,node,column,locked,fromDetail,onChange){
 }
 function v114RelationControl(project,task,node,column,locked,fromDetail,wrap){const button=v114RichButton(wrap,"",()=>v114OpenRelations(project,task,node,column,locked,fromDetail,paint));const paint=()=>{const refs=v114Relations(node,column);const labels=refs.map(ref=>v114RelationText(v114ResolveRef(ref)));button.textContent=refs.length?"↗ "+(refs.length===1?labels[0]:refs.length+" gekoppelde taken"):"+ Taak koppelen";button.title=labels.join(" · ");};paint();return wrap;}
 v114RegisterType("relation",{label:"Bordrelatie",width:220,description:"Koppel taken en subtaken op toegankelijke borden.",icon:"↗",control:v114RelationControl,valueLabel:(_p,n,c)=>v114Relations(n,c).map(v114ResolveRef).filter(Boolean).map(r=>v114RelationText(r)+" "+v114RelationPath(r)).join(" · "),auditValue:(_p,n,c)=>{const refs=v114Relations(n,c);return refs.length?refs.length+" koppeling(en) · "+refs.map(v114RefKey).join(" "):"";},valid:v114RelationValid,editor:()=>v114RichEditorText("Relaties bewaren alleen taak-ID's. Namen worden alleen getoond als je toegang hebt tot het andere bord."),template:()=>({}),clone:()=>({})});
+
+// V1.14.1 — direct column menus and reversible board-level removal of standard columns.
+function v114StandardKeys(){return tableColumns.map(([key])=>key).filter(key=>!["task","actions"].includes(key));}
+function v114CleanRemovedStandard(data){const allowed=v114StandardKeys();return [...new Set((Array.isArray(data)?data:[]).filter(key=>allowed.includes(key)))];}
+function v114RemovedStandard(project){return v114CleanRemovedStandard(project?.removedStandardColumns);}
+function v114HideableColumn(project,key){return v114StandardKeys().includes(key)||v113ColumnDefinitions(project).some(c=>c.id===key);}
+function v114ColumnTitle(project,key){return v113Column(project,key)?.name||project.columnLabels[key]||tableColumns.find(([k])=>k===key)?.[1]||key;}
+function v114SetRemovedStandard(project,key,removed){
+ if(!projects.includes(project)||!canSeeProject(project)||!v114StandardKeys().includes(key))return false;
+ const old=project.removedStandardColumns,values=v114RemovedStandard(project);
+ project.removedStandardColumns=removed?[...new Set([...values,key])]:values.filter(v=>v!==key);
+ if(!saveProjects()){if(old===undefined)delete project.removedStandardColumns;else project.removedStandardColumns=old;return false;}
+ if(getProject()===project)renderTasks();return true;
+}
+async function v114RemoveColumn(project,key,user=currentUser){
+ if(user!==currentUser||!projects.includes(project)||!canSeeProject(project)||!v114HideableColumn(project,key))return false;
+ const title=v114ColumnTitle(project,key);
+ if(!await confirmSite("Kolom verwijderen?", "‘"+title+"’ verdwijnt uit dit bord voor iedereen. De gegevens blijven behouden en je kunt de kolom herstellen via Kolommen beheren.", "Kolom verwijderen", true))return false;
+ if(user!==currentUser||!canSeeProject(project))return false;
+ const c=v113Column(project,key);
+ const ok=c?!c.archived&&v113SaveDefinition(project,{...c,archived:true}):v114SetRemovedStandard(project,key,true);
+ if(ok)flowToast("Kolom verwijderd uit bord. Je kunt deze herstellen via kolomopties.");
+ return ok;
+}
+function v114RestoreColumn(project,key){
+ if(!projects.includes(project)||!canSeeProject(project))return false;
+ const c=v113Column(project,key),ok=c?c.archived&&v113SaveDefinition(project,{...c,archived:false}):v114SetRemovedStandard(project,key,false);
+ if(ok){v114ShowColumn(project,key);flowToast("Kolom hersteld.");}
+ return ok;
+}
+function v114ShowColumn(project,key){
+ if(!v114HideableColumn(project,key)||!canSeeProject(project))return false;
+ if(v113HiddenColumns(project).includes(key)&&!v113SetHidden(project,key,false))return false;
+ if(compactBoardEnabled()&&["files","comments"].includes(key))return v113ViewToggleDetails(project);
+ return true;
+}
+function v114OpenColumnMenu(project,key,title){
+ if(!v113ViewCanManage(project)||(key!=="task"&&!v114HideableColumn(project,key)))return;
+ const user=currentUser;
+ const dialog=siteDialog(v114ColumnTitle(project,key),"Beheer deze kolom.","▥");dialog.classList.add("calm-settings-dialog","v114-column-menu");
+ const list=element("div","calm-menu");
+ const add=(name,desc,fn,danger=false)=>{const copy=element("span");copy.append(element("strong","",name),element("small","muted",desc));const b=actionButton("",()=>{dialog.close();if(user===currentUser&&canSeeProject(project))fn();},"calm-menu-option"+(danger?" calm-danger":""));b.append(copy,element("span","calm-menu-arrow","›"));list.append(b);};
+ add("Kolom wijzigen","Pas de naam of de eigen kolominstellingen aan.",()=>renameColumn(key,title));
+ const pinned=v115PinnedColumns(project),isPinned=pinned.includes(key);
+ const pinLabel=isPinned?(key==="task"&&pinned.length>1?"Alle vaste kolommen losmaken":"Kolom losmaken"):"Kolom vastzetten";
+ add(pinLabel,isPinned?"Alleen je eigen indeling verandert.":"Blijft links bij horizontaal scrollen (persoonlijk).",()=>v115TogglePin(project,key,user));
+ if(key!=="task"){
+   add("Verbergen voor mij","De kolom blijft voor andere gebruikers gewoon zichtbaar.",()=>{if(v113SetHidden(project,key,true))flowToast("Kolom persoonlijk verborgen.");});
+   add("Verwijderen uit bord","Verdwijnt voor iedereen; herstelbaar, zonder gegevensverlies.",()=>v114RemoveColumn(project,key,user),true);
+ }
+ add("Alle kolommen beheren","Verborgen en verwijderde kolommen bekijken of herstellen.",()=>v113ManageColumns(project));
+ const foot=element("div","delete-confirm-footer");foot.append(actionButton("Sluiten",()=>dialog.close(),"small-button"));dialog.append(list,foot);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
+
+/* Vecta Flows 1.15 — opt-in recurring tasks; local completion transaction. */
+function v115Recurrence(task){
+ const raw=task?.recurrence;
+ if(!raw||!["days","weeks","months"].includes(raw.unit)||!Number.isInteger(raw.interval)||raw.interval<1||raw.interval>365)return null;
+ return {interval:raw.interval,unit:raw.unit,anchorDay:Number.isInteger(raw.anchorDay)&&raw.anchorDay>=1&&raw.anchorDay<=31?raw.anchorDay:null};
+}
+function v115RecurrenceText(task){
+ const rule=v115Recurrence(task);if(!rule)return "Uit";
+ const plural={days:"dagen",weeks:"weken",months:"maanden"};
+ if(rule.interval===1)return {days:"Dagelijks",weeks:"Wekelijks",months:"Maandelijks"}[rule.unit];
+ return "Elke "+rule.interval+" "+plural[rule.unit];
+}
+function v115ShiftDay(day,rule){
+ if(rule.unit!=="months")return day+rule.interval*(rule.unit==="weeks"?7:1);
+ const d=new Date(day*864e5),year=d.getUTCFullYear(),month=d.getUTCMonth()+rule.interval;
+ const last=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+ return Date.UTC(year,month,Math.min(rule.anchorDay||d.getUTCDate(),last))/864e5;
+}
+function v115ShiftDate(value,delta){
+ const day=planDay(value);if(day===null)return "";
+ try{const shifted=planISO(day+delta);return planDay(shifted)===null?"":shifted;}catch{return "";}
+}
+function v115CopyRecurring(project,task,rule){
+ const base=planDay(task.date)??planDay(task.startDate)??planToday();
+ const anchor=rule.anchorDay||new Date(base*864e5).getUTCDate();
+ const nextRule={...rule,anchorDay:anchor};
+ const next=v115ShiftDay(base,nextRule),delta=next-base;
+ if(!Number.isFinite(delta)||delta<=0||planDay(planISO(next))===null)throw Error("Ongeldige herhaaldatum");
+ const oldNodes=[task,...flattenSubitems(task)],idMap=new Map(oldNodes.map(node=>[node.id,newId()]));
+ const safeOwners=node=>taskOwners(node).filter(name=>demoUsers.includes(name)&&canAccessProjectAs(project,name));
+ function copyValues(node){
+  const values={};
+  for(const col of v113ColumnDefinitions(project)){
+   const value=v113GetValue(node,col);if(value===undefined)continue;
+   if(["text","number","link","choice","priority"].includes(col.type)&&v113ValidValue(col,value,project,task,node))values[col.id]=value;
+   else if(col.type==="people"&&Array.isArray(value))values[col.id]=value.filter(u=>demoUsers.includes(u)&&canAccessProjectAs(project,u));
+   else if(col.type==="date"){const shifted=v115ShiftDate(value,delta);if(shifted)values[col.id]=shifted;}
+   else if(col.type==="timeline"&&value?.start&&value?.end){const start=v115ShiftDate(value.start,delta),end=v115ShiftDate(value.end,delta);if(start&&end)values[col.id]={start,end};}
+  }
+  return values;
+ }
+ function clone(node,root=false){
+  const result={id:idMap.get(node.id),name:node.name,status:"todo",date:v115ShiftDate(node.date,delta),comments:[],subitems:(node.subitems||[]).map(child=>clone(child))};
+  const start=v115ShiftDate(node.startDate,delta);if(start)result.startDate=start;
+  if(root||v113HasExplicitOwners(node)){result.owners=safeOwners(node);result.owner=result.owners[0]||"";}
+  if(Array.isArray(node.dependsOn))result.dependsOn=node.dependsOn.filter(id=>idMap.has(id)).map(id=>idMap.get(id));
+  const values=copyValues(node);if(Object.keys(values).length)result.customValues=values;
+  if(typeof node.description==="string")result.description=node.description;
+  if(typeof node.estimatedHours==="number"&&Number.isFinite(node.estimatedHours)&&node.estimatedHours>=0)result.estimatedHours=node.estimatedHours;
+  if(!root)result.done=false;
+  else Object.assign(result,{group:project.groups.includes(task.group)?task.group:project.groups[0],priority:task.priority||"normal",archived:false,description:node.description||"",attachments:[],recurrence:nextRule,recurrencePreviousId:task.id});
+  return result;
+ }
+ const result=clone(task,true);if(!result.date&&!result.startDate)result.date=planISO(next);
+ return result;
+}
+function stageV115Recurrence(){
+ const changes=[];
+ try{
+  if(flowAuditBaseline)for(const project of projects){
+   if(!canSeeProject(project))continue;
+   const before=flowAuditBaseline.get(project.id);if(!before)continue;
+   for(const task of [...project.tasks]){
+    const previous=before.nodes.get(task.id),rule=v115Recurrence(task);
+    if(!previous||previous.ready||task.archived||!rule||task.recurrenceGeneratedId||!flowCompletionReady(task))continue;
+    const created=v115CopyRecurring(project,task,rule),index=project.tasks.indexOf(task);
+    changes.push({project,task,created,previousMarker:task.recurrenceGeneratedId});
+    task.recurrenceGeneratedId=created.id;project.tasks.splice(index+1,0,created);
+   }
+  }
+ }catch(error){for(const c of changes.reverse()){c.project.tasks=c.project.tasks.filter(t=>t!==c.created);if(c.previousMarker===undefined)delete c.task.recurrenceGeneratedId;else c.task.recurrenceGeneratedId=c.previousMarker;}throw error;}
+ return {changes,rollback(){for(const c of changes){c.project.tasks=c.project.tasks.filter(t=>t!==c.created);if(c.previousMarker===undefined)delete c.task.recurrenceGeneratedId;else c.task.recurrenceGeneratedId=c.previousMarker;}},
+ commit(){if(changes.length)flowToast(changes.length===1?"Herhaling · volgende taak aangemaakt.":changes.length+" volgende herhaaltaken aangemaakt.");}};
+}
+function v115OpenRecurrence(project,task){
+ const user=currentUser;
+ const guard=()=>user===currentUser&&projects.includes(project)&&canSeeProject(project)&&project.tasks.includes(task)&&!task.archived;
+ if(!guard())return;
+ const rule=v115Recurrence(task),dialog=siteDialog("Taak herhalen",task.name+" · De volgende taak ontstaat zodra alle subtaken en de hoofdtaak zijn afgerond.","↻");
+ dialog.classList.add("v115-recurring-dialog");
+ const form=element("form","v115-recurring-form"),modes=element("div","v115-recurring-modes");
+ let selected=!rule?"off":rule.interval===1?({days:"daily",weeks:"weekly",months:"monthly"}[rule.unit]):"custom";
+ const custom=element("div","v115-recurring-custom"),count=element("input"),unit=element("select");
+ count.type="number";count.min="1";count.max="365";count.step="1";count.value=String(rule?.interval||1);count.setAttribute("aria-label","Herhaalinterval");
+ for(const [id,label] of [["days","Dagen"],["weeks","Weken"],["months","Maanden"]]){const opt=element("option","",label);opt.value=id;unit.appendChild(opt);}
+ unit.value=rule?.unit||"days";unit.setAttribute("aria-label","Herhaalperiode");
+ custom.append(element("span","","Elke"),count,unit);
+ const paint=()=>{custom.hidden=selected!=="custom";for(const b of modes.children)b.setAttribute("aria-pressed",String(b.dataset.mode===selected));};
+ for(const [id,label] of [["off","Niet herhalen"],["daily","Dagelijks"],["weekly","Wekelijks"],["monthly","Maandelijks"],["custom","Aangepast"]]){
+  const b=actionButton(label,()=>{selected=id;paint();},"v115-recurring-mode");b.dataset.mode=id;modes.appendChild(b);
+ }
+ const notice=element("p","muted v115-recurring-notice");notice.setAttribute("role","status");
+ form.append(modes,custom,element("p","muted","De volgende datum volgt de huidige planning. Zonder datum wordt de volgende deadline gerekend vanaf vandaag. Subtakedatums schuiven mee. Opmerkingen, bestanden en voortgang worden niet gekopieerd. Dit werkt lokaal bij het opslaan, niet op de achtergrond."));
+ if(task.recurrenceGeneratedId)form.appendChild(element("p","muted","Voor deze afgeronde taak is al een vervolg aangemaakt. Heropenen maakt geen extra kopie."));
+ if(flowCompletionReady(task)&&!task.recurrenceGeneratedId)form.appendChild(element("p","muted","Deze taak is al afgerond. Heropen en rond opnieuw af om een nieuwe herhaalcyclus te starten."));
+ form.appendChild(notice);
+ const footer=element("div","delete-confirm-footer"),submit=element("button","primary","Opslaan");submit.type="submit";footer.append(actionButton("Annuleren",()=>dialog.close()),submit);form.appendChild(footer);dialog.appendChild(form);
+ form.addEventListener("submit",e=>{
+  e.preventDefault();if(!guard())return;
+  const interval=selected==="custom"?Number(count.value):1,period=selected==="custom"?unit.value:({daily:"days",weekly:"weeks",monthly:"months"}[selected]);
+  if(selected!=="off"&&(!Number.isInteger(interval)||interval<1||interval>365||!["days","weeks","months"].includes(period))){notice.textContent="Kies een heel interval tussen 1 en 365.";return;}
+  const old=task.recurrence;
+  if(selected==="off")delete task.recurrence;
+  else task.recurrence={interval,unit:period,anchorDay:period==="months"&&rule?.unit==="months"?rule.anchorDay:null};
+  if(!saveProjects()){if(old===undefined)delete task.recurrence;else task.recurrence=old;notice.textContent="Instelling niet opgeslagen.";return;}
+  dialog.close();render();if(document.getElementById("task-dialog").open&&detailTaskId===task.id)renderDetail();
+ });
+ dialog.addEventListener("close",()=>dialog.remove(),{once:true});paint();dialog.showModal();syncVectaChoices();
+}
+function v115RecurrenceControl(project,task){
+ const row=element("div","v115-recurring-control"),info=element("div");info.append(element("strong","","Herhalen"),element("small","muted",v115RecurrenceText(task)));
+ const button=actionButton("↻ Instellen",()=>v115OpenRecurrence(project,task),"small-button");button.disabled=task.archived;button.setAttribute("aria-label","Herhaling instellen: "+task.name);row.append(info,button);return row;
+}
+
+/* 1.15 — workload estimates, not time tracking. Estimates on summary nodes are fallback, not additive. */
+function v115Estimate(node){return typeof node?.estimatedHours==='number'&&Number.isFinite(node.estimatedHours)&&node.estimatedHours>=0?node.estimatedHours:null;}
+function v115EstimateControl(project,task,node=task){
+ const label=element('label','v115-estimate-label','Geschatte uren');const input=element('input');input.type='number';input.min='0';input.max='10000';input.step='any';input.placeholder='—';input.value=v115Estimate(node)??'';input.disabled=task.archived;input.setAttribute('aria-label','Geschatte uren '+node.name);label.appendChild(input);input.addEventListener('change',()=>{
+  const raw=String(input.value).trim(),value=raw===''?null:Number(raw);const old=node.estimatedHours;
+  if(task.archived||!canSeeProject(project)||!project.tasks.includes(task)||!nodePath(task,node)||input.validity?.badInput||(value!==null&&(!Number.isFinite(value)||value<0||value>10000))){input.value=v115Estimate(node)??'';showSiteNotice('Voer een geldig aantal geschatte uren in (0–10.000).');return;}
+  if(value===null)delete node.estimatedHours;else node.estimatedHours=value;
+  if(!saveProjects()){if(old===undefined)delete node.estimatedHours;else node.estimatedHours=old;input.value=v115Estimate(node)??'';return;}refreshSubtree(task);
+ });return label;
+}
+function v115WorkloadRows(projectsInScope){
+ const rows=[];for(const project of projectsInScope.filter(canSeeProject))for(const task of project.tasks){if(task.archived)continue;
+  const visit=(node,ancestorEstimate=false)=>{const descendants=flattenSubitems(node),hasChildEstimate=descendants.some(c=>v115Estimate(c)!==null),value=v115Estimate(node),ownEstimate=value!==null&&!hasChildEstimate;
+   if(node.status!=='done'&&ownEstimate){const owners=[...new Set(v113EffectiveOwners(task,node).filter(user=>canAccessProjectAs(project,user)))];rows.push({project,task,node,owners,hours:value,day:planDay(node.date)});}
+   for(const c of node.subitems||[])visit(c,ancestorEstimate||ownEstimate);
+  };visit(task);
+ }return rows;
+}
+function v115Capacity(user,week){const config=homeSettings?.[user],map=config?.workloadCapacity,key=planISO(week);const v=map&&Object.hasOwn(map,key)?map[key]:null;return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=168?v:null;}
+function v115SaveCapacity(week,value){if(!Number.isFinite(week)||(value!==null&&(!Number.isFinite(value)||value<0||value>168)))return false;const cfg=homeConfig(),before=cfg.workloadCapacity;const map={...(before&&typeof before==='object'&&!Array.isArray(before)?before:{})},key=planISO(week);if(value===null)delete map[key];else map[key]=value;cfg.workloadCapacity=map;if(!saveHome()){if(before===undefined)delete cfg.workloadCapacity;else cfg.workloadCapacity=before;return false;}return true;}
+function v115HourLabel(n){return new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format(n)+' u';}
+function v115WorkloadData(scope,start,weeks){const projectsInScope=scope.filter(canSeeProject),users=demoUsers.filter(u=>projectsInScope.some(p=>canAccessProjectAs(p,u))),rows=v115WorkloadRows(projectsInScope),matrix=new Map(users.map(u=>[u,Array(weeks).fill(0)]));matrix.set('',Array(weeks).fill(0));let late=0,undated=0,outside=0,total=0;const detailed=[];
+ for(const row of rows){const {hours,day}=row;if(day===null){undated+=hours;continue;}if(day<planToday())late+=hours;const index=Math.floor((day-start)/7);if(index<0||index>=weeks){outside+=hours;continue;}total+=hours;const owners=row.owners.length?row.owners:[''];for(const user of owners){matrix.get(user)[index]+=hours/owners.length;}detailed.push(row);}
+ return {users,matrix,rows:detailed,late,undated,outside,total};}
+function v115OpenWorkload(project=null){
+ const user=currentUser;if(project&&!canSeeProject(project))return;
+ const dialog=siteDialog('Werkdruk',project?project.name:'Alle toegankelijke werkruimtes','▤');dialog.classList.add('v115-workload-dialog');let start=planWeek(planToday()),weeks=4;
+ const view=element('div','v115-workload-view');dialog.appendChild(view);
+ const draw=()=>{
+  if(user!==currentUser||project&&!canSeeProject(project)){dialog.close();return;}view.replaceChildren();const scope=project?[project]:projects.filter(canSeeProject),data=v115WorkloadData(scope,start,weeks);
+  const toolbar=element('div','v115-workload-toolbar'),date=element('input');date.type='date';date.value=planISO(start);date.setAttribute('aria-label','Startweek werkdruk');date.addEventListener('change',()=>{const day=planDay(date.value);if(day!==null){start=planWeek(day);draw();}});
+  toolbar.append(actionButton('‹',()=>{start-=weeks*7;draw();},'small-button'),date,actionButton('›',()=>{start+=weeks*7;draw();},'small-button'),actionButton('Vandaag',()=>{start=planWeek(planToday());draw();},'small-button'));
+  for(const n of [1,4]){const b=actionButton(n+' '+(n===1?'week':'weken'),()=>{weeks=n;draw();},'small-button');b.setAttribute('aria-pressed',String(weeks===n));toolbar.appendChild(b);}view.appendChild(toolbar);
+  view.appendChild(element('p','muted','Open werk wordt bij de deadlineweek geplaatst. Bij meerdere verantwoordelijken verdelen we uren gelijk. Een hoofdtaak telt alleen mee als er geen geschatte uren onder staan. Geen urenregistratie.'));
+  const summary=element('div','v115-workload-summary');for(const [label,hours] of [['In gekozen weken',data.total],['Zonder deadline',data.undated],['Verlopen (alle weken)',data.late]]){const box=element('div');box.append(element('strong','',v115HourLabel(hours)),element('small','muted',label));summary.appendChild(box);}view.appendChild(summary);
+  const scroll=element('div','v115-workload-scroll'),table=element('table','v115-workload-table'),head=element('thead'),hr=element('tr');hr.appendChild(element('th','','Medewerker'));for(let i=0;i<weeks;i++){const th=element('th','',planDateLabel(start+i*7)+' – '+planDateLabel(start+i*7+6));hr.appendChild(th);}head.appendChild(hr);table.appendChild(head);const tbody=element('tbody');
+  for(const name of [...data.users,'']){const tr=element('tr');tr.appendChild(element('th','',name||'Niet toegewezen'));for(let i=0;i<weeks;i++){const week=start+i*7,hours=data.matrix.get(name)[i],cap=name?v115Capacity(name,week):null,cell=element('td','v115-workload-cell');cell.appendChild(element('strong','',v115HourLabel(hours)));if(cap!==null){const bar=element('div','v115-workload-track'),fill=element('span',hours>cap?'is-over':'');fill.style.width=(cap===0?(hours>0?100:0):Math.min(100,hours/cap*100))+'%';bar.appendChild(fill);cell.append(bar,element('small','muted',v115HourLabel(cap)+' beschikbaar'+(hours>cap?' · boven capaciteit':'')));}else cell.appendChild(element('small','muted',name?'Capaciteit niet ingesteld':'Geen eigenaar'));
+   if(name===user){const input=element('input');input.type='number';input.min='0';input.max='168';input.step='any';input.value=cap??'';input.placeholder='Uren beschikbaar';input.setAttribute('aria-label','Mijn capaciteit week '+planISO(week));input.addEventListener('change',()=>{const raw=String(input.value).trim(),n=raw===''?null:Number(raw);if(user!==currentUser||input.validity?.badInput||!v115SaveCapacity(week,n)){input.value=cap??'';showSiteNotice('Capaciteit niet opgeslagen. Gebruik 0–168 uren per week.');return;}draw();});cell.appendChild(input);}tr.appendChild(cell);}tbody.appendChild(tr);}table.appendChild(tbody);scroll.appendChild(table);view.appendChild(scroll);
+  const list=element('div','v115-workload-tasks');list.appendChild(element('h3','','Ingepland werk'));for(const row of data.rows.slice(0,100)){const b=actionButton('',()=>{dialog.close();v112SearchTask(row.project,row.task,row.node===row.task?null:row.node.id);},'v115-workload-task');const copy=element('span');copy.append(element('strong','',row.node.name),element('small','muted',row.project.name+' · '+planDateLabel(row.day)+' · '+(row.owners.join(', ')||'Niet toegewezen')));b.append(copy,element('strong','',v115HourLabel(row.hours)));list.appendChild(b);}if(!data.rows.length)list.appendChild(element('p','muted','Geen geschatte uren met een deadline in deze periode.'));view.appendChild(list);
+ };const foot=element('div','delete-confirm-footer');foot.appendChild(actionButton('Sluiten',()=>dialog.close(),'small-button'));dialog.appendChild(foot);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();draw();
+}
+function v115WorkloadWidget(body){const start=planWeek(planToday()),data=v115WorkloadData(projects.filter(canSeeProject),start,1),hours=data.matrix.get(currentUser)?.[0]||0,cap=v115Capacity(currentUser,start);body.append(element('strong','',v115HourLabel(hours)),element('p','muted',cap===null?'Deze week · nog geen capaciteit ingesteld':v115HourLabel(cap)+' beschikbaar deze week'),actionButton('Werkdruk openen',()=>v115OpenWorkload(),'small-button'));}
+
+/* V1.15 — recoverable deletion, keeping identities and all payloads in the project backup. */
+function v115Trash(project){return Array.isArray(project?.trash)?project.trash:[];}
+function v115Record(kind,data){return {id:newId(),kind,deletedAt:new Date().toISOString(),deletedBy:currentUser,...data};}
+function v115Accessible(project,user=currentUser){return user===currentUser&&projects.includes(project)&&canSeeProject(project);}
+function v115RecordGroup(project,group,position,owners,affected,moveTo){return v115Record('group',{name:group,position,owners:[...(owners||[])],movedTaskIds:affected.map(t=>t.id),destination:moveTo||null});}
+async function v115DeleteTask(project,task){
+ const user=currentUser;if(!v115Accessible(project,user)||!project.tasks.includes(task))return false;
+ if(!await confirmSite('Taak verwijderen?', '‘'+task.name+'’ gaat inclusief subtaken, opmerkingen en bestanden naar de prullenbak. Je kunt alles herstellen.', 'Naar prullenbak',true))return false;
+ if(!v115Accessible(project,user)||!project.tasks.includes(task))return false;
+ const previous=project.tasks,old=project.trash,entry=v115Record('task',{name:task.name,task,position:previous.indexOf(task)});project.trash=[...v115Trash(project),entry];project.tasks=previous.filter(t=>t!==task);
+ if(!saveProjects()){project.tasks=previous;if(old===undefined)delete project.trash;else project.trash=old;return false;}
+ expandedTasks.delete(task.id);if(detailTaskId===task.id){const dialog=document.getElementById('task-dialog');if(dialog.open)dialog.close();detailTaskId=null;}render();flowToast('Taak verplaatst naar de prullenbak.',()=>v115Accessible(project,user)&&v115Trash(project).includes(entry)&&v115Restore(project,entry));return true;
+}
+async function removeNestedItem(parent,item){
+ const context=findNodeContext(parent),user=currentUser;if(!context||context.task.archived||!parent.subitems.includes(item))return false;
+ const {project,task}=context;if(!await confirmSite('Subitem verwijderen?','‘'+item.name+'’ en de onderliggende subtaken gaan naar de prullenbak. Bijlagen en opmerkingen blijven behouden.','Naar prullenbak',true))return false;
+ if(!v115Accessible(project,user)||task.archived||!project.tasks.includes(task)||!nodePath(task,parent)||!parent.subitems.includes(item))return false;
+ const previous=parent.subitems,old=project.trash,snapshot=treeStatusSnapshot(task),beforeFiles=task.attachments,ids=new Set([item,...flattenSubitems(item)].map(n=>n.id)),files=beforeFiles.filter(f=>ids.has(f.nodeId));project.trash=[...v115Trash(project),v115Record('subitem',{name:item.name,node:item,files,taskId:task.id,parentId:parent.id,position:previous.indexOf(item)})];task.attachments=beforeFiles.filter(f=>!ids.has(f.nodeId));parent.subitems=previous.filter(s=>s!==item);reconcileAncestors(project,task,parent,true);
+ if(!saveProjects()){parent.subitems=previous;task.attachments=beforeFiles;restoreTreeStatus(snapshot);if(old===undefined)delete project.trash;else project.trash=old;return false;}flowToast('Subtaak verplaatst naar de prullenbak.');return true;
+}
+function v115ApplyRestoreStatus(project,node){const valid=new Set(stepOptions(project).map(([id])=>id));for(const n of [node,...flattenSubitems(node)])if(!valid.has(n.status)){n.restoredPreviousStatus=n.status;n.status='todo';if(Object.hasOwn(n,'done'))n.done=false;delete n.autoCompletedFrom;delete n.previousOpenStatus;}}
+function v115Restore(project,entry,returnMoved=false){
+ if(!v115Accessible(project)||!v115Trash(project).includes(entry))return false;const before=project.trash;const rollback=[];const undo=fn=>rollback.push(fn);
+ if(entry.kind==='group'){
+  if(project.groups.includes(entry.name)){showSiteNotice('Er bestaat al een groep met deze naam. Hernoem die groep eerst, zodat de oorspronkelijke groep apart kan worden hersteld.');return false;}
+  const groups=project.groups,owners=project.groupOwners;undo(()=>{project.groups=groups;project.groupOwners=owners;});const next=[...groups];next.splice(Math.min(Math.max(0,Number(entry.position)||0),next.length),0,entry.name);project.groups=next;project.groupOwners=Object.assign(Object.create(null),owners);project.groupOwners[entry.name]=cleanNames(entry.owners).filter(u=>canAccessProjectAs(project,u));
+  if(returnMoved){const moved=project.tasks.filter(t=>(entry.movedTaskIds||[]).includes(t.id)&&t.group===entry.destination);for(const t of moved){undo(()=>{t.group=entry.destination;});t.group=entry.name;}}
+ }else if(entry.kind==='task'){
+  const task=entry.task;if(!task||project.tasks.some(t=>t.id===task.id)){showSiteNotice('Deze taak kan niet worden hersteld: het taak-ID bestaat al.');return false;}
+  const prior=project.tasks,group=task.group;const snapshot=treeStatusSnapshot(task);const restorePrev=[task,...flattenSubitems(task)].map(n=>[n,n.restoredPreviousStatus]);undo(()=>{project.tasks=prior;task.group=group;restoreTreeStatus(snapshot);for(const [n,v] of restorePrev){if(v===undefined)delete n.restoredPreviousStatus;else n.restoredPreviousStatus=v;}});if(!project.groups.includes(task.group))task.group=project.groups[0];v115ApplyRestoreStatus(project,task);const next=[...prior];next.splice(Math.min(Math.max(0,Number(entry.position)||0),next.length),0,task);project.tasks=next;
+ }else if(entry.kind==='subitem'){
+  const task=project.tasks.find(t=>t.id===entry.taskId);const parent=task&&(task.id===entry.parentId?task:flattenSubitems(task).find(n=>n.id===entry.parentId));if(!parent){showSiteNotice('Herstel eerst de oorspronkelijke hoofd- of bovenliggende subtaak.');return false;}if(!entry.node||[task,...flattenSubitems(task)].some(n=>n.id===entry.node.id)){showSiteNotice('Deze subtaak bestaat al.');return false;}
+  const previous=parent.subitems,beforeFiles=task.attachments,snapshot=treeStatusSnapshot(task),deletedSnapshot=treeStatusSnapshot(entry.node),restorePrev=[entry.node,...flattenSubitems(entry.node)].map(n=>[n,n.restoredPreviousStatus]);undo(()=>{parent.subitems=previous;task.attachments=beforeFiles;restoreTreeStatus(snapshot);restoreTreeStatus(deletedSnapshot);for(const [n,v] of restorePrev){if(v===undefined)delete n.restoredPreviousStatus;else n.restoredPreviousStatus=v;}});v115ApplyRestoreStatus(project,entry.node);const next=[...previous];next.splice(Math.min(Math.max(0,Number(entry.position)||0),next.length),0,entry.node);parent.subitems=next;task.attachments=[...beforeFiles,...(Array.isArray(entry.files)?entry.files:[])];reconcileAncestors(project,task,parent,true);
+ }else return false;
+ project.trash=before.filter(e=>e!==entry);if(!saveProjects()){project.trash=before;rollback.reverse().forEach(fn=>fn());return false;}render();if(document.getElementById('task-dialog').open&&findTask(detailTaskId))renderDetail();flowToast('Hersteld uit de prullenbak.');return true;
+}
+function v115OpenTrash(project){
+ if(!v115Accessible(project))return;const user=currentUser;const dialog=siteDialog('Prullenbak',project.name+' · verwijderde items blijven bewaard. Er wordt niets permanent gewist.','▣');dialog.classList.add('v115-trash-dialog');const list=element('div','v115-trash-list');dialog.appendChild(list);
+ const paint=()=>{list.replaceChildren();if(!v115Accessible(project,user)){dialog.close();return;}const entries=[...v115Trash(project)].reverse();if(!entries.length)list.appendChild(element('p','muted','De prullenbak is leeg.'));for(const entry of entries){if(!entry||!['task','group','subitem'].includes(entry.kind))continue;const row=element('article','v115-trash-row');const content=element('div','v115-trash-info');const label={task:'Taak',group:'Groep',subitem:'Subtaak'}[entry.kind];content.append(element('strong','',entry.name||'Naamloos'),element('small','',label+' · '+String(entry.deletedBy||'Onbekend')+' · '+dateTime(entry.deletedAt)));if(entry.kind==='group'&&entry.movedTaskIds?.length)content.appendChild(element('small','',entry.movedTaskIds.length+' taken verplaatst naar '+entry.destination));row.appendChild(content);const actions=element('div','v115-trash-actions');actions.appendChild(actionButton('Herstellen',()=>{if(v115Accessible(project,user)&&v115Restore(project,entry,false))paint();},'small-button'));if(entry.kind==='group'&&entry.movedTaskIds?.length)actions.appendChild(actionButton('Met taken herstellen',async()=>{if(!await confirmSite('Groep met taken herstellen?','Alleen oorspronkelijke taken die nog in de oorspronkelijke bestemmingsgroep staan, gaan terug. Andere taakverplaatsingen blijven intact.','Herstellen'))return;if(v115Accessible(project,user)&&v115Restore(project,entry,true))paint();},'small-button'));row.appendChild(actions);list.appendChild(row);}};
+ const foot=element('div','delete-confirm-footer');foot.append(actionButton('Verwijderde kolommen',()=>{dialog.close();v113ManageColumns(project);},'small-button'),actionButton('Sluiten',()=>dialog.close(),'primary'));dialog.appendChild(foot);dialog.addEventListener('close',()=>dialog.remove(),{once:true});paint();dialog.showModal();
+}
+function v115TrashFileBytes(project){return v115Trash(project).reduce((n,e)=>{const files=e?.kind==='task'?e.task?.attachments:e?.kind==='subitem'?e.files:null;return n+(Array.isArray(files)?files.reduce((m,f)=>m+(Number.isFinite(f.size)?f.size:0),0):0);},0);}
+function v115ValidTrash(project,unique){if(project.trash===undefined)return true;if(!Array.isArray(project.trash))return false;const str=v=>typeof v==='string';const node=(n,depth=0)=>depth<=30&&n&&unique(n.id)&&str(n.name)&&str(n.status)&&Array.isArray(n.subitems)&&n.subitems.every(x=>node(x,depth+1))&&Array.isArray(n.comments)&&n.comments.every(c=>c&&unique(c.id)&&str(c.text)&&str(c.author)&&str(c.createdAt)&&Array.isArray(c.mentions)&&c.mentions.every(str));const validFiles=files=>Array.isArray(files)&&files.every(f=>f&&unique(f.id)&&str(f.name)&&str(f.type)&&str(f.author)&&str(f.createdAt)&&Number.isFinite(f.size)&&f.size>=0&&f.size<=maxFileSize&&str(f.data)&&/^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(f.data));return project.trash.every(e=>e&&unique(e.id)&&str(e.name)&&str(e.deletedAt)&&str(e.deletedBy)&&Number.isFinite(e.position)&&(e.kind==='group'?Array.isArray(e.owners)&&e.owners.every(str)&&Array.isArray(e.movedTaskIds)&&e.movedTaskIds.every(str)&&(e.destination===null||str(e.destination)):e.kind==='subitem'?str(e.taskId)&&str(e.parentId)&&node(e.node)&&(e.files===undefined||validFiles(e.files)):e.kind==='task'&&node(e.task)&&str(e.task.group)&&str(e.task.owner)&&Array.isArray(e.task.attachments)&&e.task.attachments.every(f=>f&&unique(f.id)&&str(f.name)&&str(f.type)&&str(f.author)&&str(f.createdAt)&&Number.isFinite(f.size)&&f.size>=0&&f.size<=maxFileSize&&str(f.data)&&/^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(f.data))));}
+
+
+// V1.15 · Persoonlijke vastgezette werkruimtes/borden en toetsenbordnavigatie.
+function v115FavoriteConfigKey(kind){return kind==="workspace"?"favoriteWorkspaces":kind==="project"?"favorites":null;}
+function v115FavoriteIds(kind,config=homeConfig()){
+ const key=v115FavoriteConfigKey(kind);
+ return key&&Array.isArray(config[key])?[...new Set(config[key].filter(id=>typeof id==="string"&&id.length>0))]:[];
+}
+function v115FavoriteAccess(kind,target){
+ return !!target&&typeof target.id==="string"&&((kind==="workspace"&&workspaces.includes(target)&&canSeeWorkspace(target))||(kind==="project"&&projects.includes(target)&&canSeeProject(target)));
+}
+function v115IsFavorite(kind,target,config=homeConfig()){return v115FavoriteAccess(kind,target)&&v115FavoriteIds(kind,config).includes(target.id);}
+function v115FavoriteTargets(kind,config=homeConfig()){
+ const collection=kind==="workspace"?workspaces:kind==="project"?projects:[];
+ return v115FavoriteIds(kind,config).map(id=>collection.find(item=>item.id===id)).filter(item=>v115FavoriteAccess(kind,item));
+}
+function v115ToggleFavorite(kind,target,user=currentUser){
+ if(user!==currentUser||!v115FavoriteAccess(kind,target))return false;
+ const config=homeConfig(),key=v115FavoriteConfigKey(kind),old=config[key],had=Object.hasOwn(config,key);
+ const ids=v115FavoriteIds(kind,config),remove=ids.includes(target.id);
+ config[key]=remove?ids.filter(id=>id!==target.id):[...ids,target.id];
+ if(!saveHome()){
+  if(had)config[key]=old;else delete config[key];
+  return false;
+ }
+ v115RenderFavorites();v115UpdateFavoriteButton();
+ if(homeMode)renderHome();
+ flowToast(remove?"Verwijderd uit je favorieten.":"Vastgezet in je favorieten.");
+ return true;
+}
+function v115FavoriteContext(){
+ if(homeMode)return null;
+ const project=getProject();
+ if(project&&workspaceOpenProjectId===project.id&&v115FavoriteAccess("project",project))return {kind:"project",target:project};
+ const workspace=getWorkspace();
+ return v115FavoriteAccess("workspace",workspace)?{kind:"workspace",target:workspace}:null;
+}
+function v115FavoriteLabel(kind,target){
+ return (v115IsFavorite(kind,target)?"Verwijder uit favorieten":"Zet vast als favoriet")+" · "+target.name;
+}
+function v115UpdateFavoriteButton(){
+ const btn=document.getElementById("v115-context-favorite");if(!btn)return;
+ const context=v115FavoriteContext();btn.hidden=!context;
+ if(!context)return;
+ const selected=v115IsFavorite(context.kind,context.target);
+ btn.textContent=selected?"★":"☆";btn.classList.toggle("selected",selected);
+ btn.title=v115FavoriteLabel(context.kind,context.target);btn.setAttribute("aria-label",btn.title);
+ btn.setAttribute("aria-pressed",String(selected));btn.setAttribute("aria-keyshortcuts","Alt+Shift+F");
+}
+function v115OpenFavorite(kind,target){
+ if(!v115FavoriteAccess(kind,target))return false;
+ if(kind==="workspace")switchWorkspace(target.id);else homeOpenBoard(target);
+ return true;
+}
+function v115RenderFavorites(){
+ const nav=document.getElementById("v115-favorite-nav"),list=document.getElementById("v115-favorite-list");if(!nav||!list)return;
+ const config=homeConfig(),q=sidebarQuery.trim().toLocaleLowerCase("nl-NL");
+ const rows=[...v115FavoriteTargets("workspace",config).map(target=>({kind:"workspace",target})),...v115FavoriteTargets("project",config).map(target=>({kind:"project",target}))].filter(({kind,target})=>!q||target.name.toLocaleLowerCase("nl-NL").includes(q)||(kind==="project"&&workspaceName(target.workspaceId).toLocaleLowerCase("nl-NL").includes(q)));
+ nav.hidden=!rows.length;list.replaceChildren();
+ const user=currentUser;
+ for(const {kind,target} of rows){
+  const active=!homeMode&&(kind==="workspace"?activeWorkspaceId===target.id&&!workspaceOpenProjectId:workspaceOpenProjectId===target.id&&activeWorkspaceId===target.workspaceId);
+  const row=element("div","v115-favorite-item"+(active?" selected":""));
+  const link=actionButton("",()=>{if(currentUser===user)v115OpenFavorite(kind,target);},"v115-favorite-link");
+  if(active)link.setAttribute("aria-current","page");
+  link.title=kind==="workspace"?target.name:workspaceName(target.workspaceId)+" / "+target.name;
+  link.append(element("span","v115-favorite-icon",kind==="workspace"?(target.visibility==="private"?"⌑":"▦"):"▤"),element("span","v115-favorite-title",target.name));
+  const remove=actionButton("★",()=>v115ToggleFavorite(kind,target,user),"v115-favorite-remove");remove.title=v115FavoriteLabel(kind,target);remove.setAttribute("aria-label",remove.title);
+  row.append(link,remove);list.appendChild(row);
+ }
+}
+function v115RenderHomeFavorites(parent,data,config){
+ const pinned=v115FavoriteTargets("workspace",config),boards=v115FavoriteTargets("project",config);
+ if(!pinned.length&&!boards.length){homeEmpty(parent,"Zet een werkruimte of bord vast met de ster bij de paginatitel.");return;}
+ if(pinned.length){
+  const list=element("div","v115-home-workspace-list");
+  list.appendChild(element("small","v115-home-favorite-label","Werkruimtes"));
+  const user=currentUser;
+  for(const w of pinned){
+   const row=element("div","v115-home-favorite-row");
+   const button=actionButton("",()=>{if(currentUser===user)v115OpenFavorite("workspace",w);},"v115-home-favorite-link");
+   button.append(element("span","v115-home-favorite-icon",w.visibility==="private"?"⌑":"▦"),element("strong","",w.name),element("small","muted",projects.filter(p=>p.workspaceId===w.id&&canSeeProject(p)).length+" borden"));
+   const star=actionButton("★",()=>v115ToggleFavorite("workspace",w,user),"home-star selected");star.title=v115FavoriteLabel("workspace",w);star.setAttribute("aria-label",star.title);star.setAttribute("aria-pressed","true");
+   row.append(button,star);list.appendChild(row);
+  }
+  parent.appendChild(list);
+ }
+ if(boards.length){
+  if(pinned.length)parent.appendChild(element("small","v115-home-favorite-label","Borden"));
+  homeBoardList(parent,boards,"");
+ }
+}
+function v115KeyboardAvailable(event){
+ if(event.defaultPrevented||event.isComposing||event.repeat||document.querySelector("dialog[open]"))return false;
+ let target=event.target||document.activeElement;
+ if(target?.isContentEditable)return false;
+ while(target){
+  if(["INPUT","TEXTAREA","SELECT"].includes(target.tagName)||target.getAttribute?.("role")==="textbox"||target.getAttribute?.("role")==="combobox")return false;
+  const contenteditable=target.getAttribute?.("contenteditable");
+  if(contenteditable===""||contenteditable==="true"||contenteditable==="plaintext-only")return false;
+  target=target.parentElement||target.parentNode;
+ }
+ return true;
+}
+function v115ShortcutHelp(){
+ const dialog=siteDialog("Sneltoetsen","Werk sneller zonder een menu te openen. Sneltoetsen zijn niet actief terwijl je een veld bewerkt of een venster open hebt.","⌘");
+ const list=element("div","v115-shortcut-list");
+ for(const [name,keys] of [["Alles zoeken","⌘ / Ctrl + K"],["Home openen","Alt / Option + Shift + H"],["Favoriet vastzetten of losmaken","Alt / Option + Shift + F"],["Zijmenu in- of uitklappen","Alt / Option + Shift + B"]]){
+  const row=element("div","v115-shortcut-row");row.append(element("span","",name),element("kbd","",keys));list.appendChild(row);
+ }
+ const foot=element("div","delete-confirm-footer");foot.appendChild(actionButton("Sluiten",()=>dialog.close(),"primary"));
+ dialog.append(list,foot);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
+function v115ToggleCurrentFavorite(){
+ const context=v115FavoriteContext();
+ return context?v115ToggleFavorite(context.kind,context.target):false;
+}
+function v115Keyboard(event){
+ if(!v115KeyboardAvailable(event)||event.metaKey||event.ctrlKey||!event.altKey||!event.shiftKey)return;
+ const key=event.code||("Key"+String(event.key||"").toUpperCase());
+ if(key==="KeyH"){event.preventDefault();goHome();}
+ else if(key==="KeyF"&&v115FavoriteContext()){event.preventDefault();v115ToggleCurrentFavorite();}
+ else if(key==="KeyB"){
+  event.preventDefault();
+  const c=homeConfig(),before=c.sidebarCollapsed;c.sidebarCollapsed=!before;
+  if(!saveHome()){if(before===undefined)delete c.sidebarCollapsed;else c.sidebarCollapsed=before;return;}
+  applySidebarPreference();
+ }
+}
+function initV115Favorites(){
+ document.getElementById("v115-context-favorite")?.addEventListener("click",v115ToggleCurrentFavorite);
+ document.getElementById("home-nav")?.setAttribute("aria-keyshortcuts","Alt+Shift+H");
+ document.getElementById("sidebar-toggle")?.setAttribute("aria-keyshortcuts","Alt+Shift+B");
+ document.getElementById("global-search-button")?.setAttribute("aria-keyshortcuts","Meta+K Control+K");
+ document.addEventListener("keydown",v115Keyboard);
+}
+
+/* Vecta Flows 1.15 — personal column pinning and safe width adjustments.
+   Pins form a contiguous left partition; requested pins that cannot fit a narrow
+   viewport are temporarily not sticky (the stored layout never changes). */
+function v115PinKeys(project){
+  return project ? ["task",...v114StandardKeys(),...v113AllDefinitions(project).map(c=>c.id)] : [];
+}
+function v115NormalizePins(project,values){
+  const valid=new Set(v115PinKeys(project));const clean=[...new Set((Array.isArray(values)?values:[]).filter(key=>valid.has(key)))];
+  return clean.length?["task",...clean.filter(key=>key!=="task")]:[];
+}
+function v115PinnedColumns(project=getProject()){
+  if(!project||!canSeeProject(project))return [];
+  const saved=v113ViewProjectValue(homeConfig(),"pinnedColumns",project.id);
+  // Start without pins, preserving older layouts and the user's current scroll habits.
+  return v115NormalizePins(project,saved);
+}
+function v115OrderedBoardColumns(project,columns){
+  const pins=new Set(v115PinnedColumns(project));
+  return [...columns.filter(([key])=>pins.has(key)),...columns.filter(([key])=>!pins.has(key))];
+}
+function v115ColumnPartition(project,key){
+  return v115PinnedColumns(project).includes(key);
+}
+function v115SetPins(project,values,user=currentUser){
+  if(!v113ViewCanManage(project,user))return false;
+  const cfg=homeConfig(),before=cfg.pinnedColumns,current=v115PinnedColumns(project),next=v115NormalizePins(project,values);
+  if(JSON.stringify(current)===JSON.stringify(next))return true;
+  v113ViewSetProjectValue(cfg,"pinnedColumns",project.id,next);
+  if(!saveHome()){if(before===undefined)delete cfg.pinnedColumns;else cfg.pinnedColumns=before;return false;}
+  renderTasks();
+  const expected=JSON.stringify(v115PinnedColumns(project));
+  flowToast("Persoonlijke vaste kolommen opgeslagen.",()=>{
+    if(!v113ViewCanManage(project,user)||JSON.stringify(v115PinnedColumns(project))!==expected)return false;
+    const live=homeConfig().pinnedColumns;v113ViewSetProjectValue(homeConfig(),"pinnedColumns",project.id,current);
+    if(!saveHome()){if(live===undefined)delete homeConfig().pinnedColumns;else homeConfig().pinnedColumns=live;return false;}
+    renderTasks();return true;
+  });
+  return true;
+}
+function v115TogglePin(project,key,user=currentUser){
+  if(!v113ViewCanManage(project,user)||!v115PinKeys(project).includes(key))return false;
+  const prev=v115PinnedColumns(project);
+  if(prev.includes(key))return v115SetPins(project,key==="task"?[]:prev.filter(id=>id!==key),user);
+  // No adding a removed column as a pin — restore that column first.
+  if(key!=="task"&&(!v114HideableColumn(project,key)||v114RemovedStandard(project).includes(key)))return false;
+  return v115SetPins(project,[...prev,key],user);
+}
+function v115OpenPins(project=getProject()){
+  const user=currentUser;if(!v113ViewCanManage(project,user))return;
+  const dialog=siteDialog("Vaste kolommen","Dit is je persoonlijke indeling.","▥");dialog.classList.add("v115-pins-dialog");
+  dialog.append(element("p","v115-pins-note","Vaste kolommen staan links. De taaknaam staat altijd bij andere vaste kolommen. Op een smal scherm blijft er automatisch ruimte om te scrollen."));
+  const list=element("div","v115-pins-list");
+  const paint=()=>{
+    list.replaceChildren();if(!v113ViewCanManage(project,user))return;
+    const requested=v115PinnedColumns(project),visible=new Set(visibleBoardColumns().map(([key])=>key));
+    for(const key of v115PinKeys(project)){
+      const custom=v113Column(project,key),removed=custom?.archived||v114RemovedStandard(project).includes(key),pinned=requested.includes(key);
+      if(removed&&!pinned)continue;
+      const row=element("div","v115-pin-row"),copy=element("div","v115-pin-copy");
+      copy.append(element("strong","",v114ColumnTitle(project,key)),element("small","muted",removed?"Verwijderd uit bord":!visible.has(key)?"Momenteel verborgen":"Zichtbaar op bord"));
+      const button=actionButton(pinned?(key==="task"&&requested.length>1?"Alles losmaken":"Losmaken"):"Vastzetten",()=>{if(v115TogglePin(project,key,user))paint();},"small-button");
+      button.setAttribute("aria-pressed",String(pinned));if(removed&&!pinned)button.disabled=true;
+      row.append(copy,button);list.append(row);
+    }
+  };
+  const footer=element("div","delete-confirm-footer");
+  footer.append(actionButton("Alles losmaken",()=>{if(v115SetPins(project,[],user))paint();},"small-button"),actionButton("Sluiten",()=>dialog.close(),"primary"));
+  dialog.append(list,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});paint();dialog.showModal();
+}
+function v115PinOffsets(keys,pins,widths,viewport){
+  const positions=new Map(),budget=Math.max(0,Number(viewport)-160),set=new Set(pins);
+  let left=0;
+  for(const key of keys){
+    if(!set.has(key))break;
+    const width=Number(widths[key]);if(!Number.isFinite(width)||width<=0||left+width>budget)break;
+    positions.set(key,left);left+=width;
+  }
+  return positions;
+}
+let v115PinnedObserver=null,v115ObservedTable=null;
+function v115ObserveBoard(){
+  const view=document.getElementById("table-view");if(!view||v115ObservedTable===view)return;
+  v115ObservedTable=view;
+  if(typeof ResizeObserver==="function"){v115PinnedObserver=new ResizeObserver(()=>v115ApplyPinnedCells());v115PinnedObserver.observe(view);}
+  else if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("resize",v115ApplyPinnedCells);
+}
+function v115ApplyPinnedCells(){
+  const group=document.getElementById("board-colgroup"),view=document.getElementById("table-view"),body=document.getElementById("task-list");
+  if(!group||!body||!view||!getProject())return;
+  if(v115ResizePreview&&(!v113ViewCanManage(v115ResizePreview.project,v115ResizePreview.user)||!body.contains(v115ResizePreview.handle))){v115ResizePreview.cancel?.();return;}
+  const keys=Array.from(group.children).map(col=>col.dataset.columnKey);
+  const widths=Object.create(null),header=Array.from(body.children).find(row=>row.classList.contains("group-columns")&&row.children.length===keys.length);
+  for(const [i,key] of keys.entries()){
+    const real=header?.children[i]?.getBoundingClientRect?.().width;
+    widths[key]=Number.isFinite(real)&&real>0?real:columnWidth(key);
+  }
+  // Missing clientWidth occurs in lightweight tests. A real hidden board reports 0.
+  const viewport=typeof view.clientWidth==="number"?view.clientWidth:100000;
+  const requested=v115PinnedColumns(getProject()),positions=v115PinOffsets(keys,requested,widths,viewport),last=[...positions.keys()].at(-1);
+  for(const row of body.children){
+    if(!row.classList.contains("group-columns")&&!row.v113Node)continue;
+    for(const [i,cell] of Array.from(row.children).entries()){
+      const key=keys[i],active=positions.has(key);
+      cell.classList.toggle("v115-frozen-cell",active);cell.classList.toggle("v115-frozen-edge",active&&key===last);
+      cell.style.setProperty("--v115-sticky-left",active?positions.get(key)+"px":"0px");
+      if(row.classList.contains("group-columns")){
+        cell.classList.toggle("v115-requested-pin",requested.includes(key));
+        const handle=cell.querySelector(".column-resize");if(handle)handle.setAttribute("aria-valuenow",String(columnWidth(key)));
+      }
+    }
+  }
+  v115ObserveBoard();
+}
+let v115ResizePreview=null;
+function v115ColumnWidthValue(project,key){
+  if(v115ResizePreview?.user===currentUser&&v115ResizePreview.project===project&&v115ResizePreview.key===key)return v115ResizePreview.width;
+  const widths=v113ViewProjectValue(homeConfig(),"columnWidths",project?.id);
+  return widths&&typeof widths==="object"&&!Array.isArray(widths)&&Object.hasOwn(widths,key)?Number(widths[key]):NaN;
+}
+function v115ClampWidth(key,w){return Math.max(v113MinWidth(key),Math.min(850,Math.round(Number(w)||v113DefaultWidth(key))));}
+function v115PersistWidth(project,key,w,user=currentUser){
+  if(!v113ViewCanManage(project,user)||!visibleBoardColumns().some(([id])=>id===key))return false;
+  const cfg=homeConfig(),before=cfg.columnWidths,existing=v113ViewProjectValue(cfg,"columnWidths",project.id);
+  const next=Object.assign(Object.create(null),existing&&typeof existing==="object"&&!Array.isArray(existing)?existing:{});
+  next[key]=v115ClampWidth(key,w);v113ViewSetProjectValue(cfg,"columnWidths",project.id,next);
+  if(saveHome())return true;
+  if(before===undefined)delete cfg.columnWidths;else cfg.columnWidths=before;
+  return false;
+}
+function v115MakeColumnResize(key,label){
+  const handle=element("span","column-resize"),project=getProject(),user=currentUser;
+  handle.tabIndex=0;handle.setAttribute("role","separator");handle.setAttribute("aria-orientation","vertical");
+  handle.setAttribute("aria-label","Breedte "+label+" aanpassen");handle.title="Sleep of gebruik pijltjestoetsen · dubbelklik voor standaard";
+  handle.setAttribute("aria-valuemin",String(v113MinWidth(key)));handle.setAttribute("aria-valuemax","850");handle.setAttribute("aria-valuenow",String(columnWidth(key)));
+  const commit=w=>{if(v113ViewCanManage(project,user)){v115PersistWidth(project,key,w,user);applyColumnWidths();}};
+  handle.addEventListener("pointerdown",e=>{
+    if((e.button!==undefined&&e.button!==0)||!v113ViewCanManage(project,user)||v115ResizePreview)return;
+    e.preventDefault();e.stopPropagation();const start=e.clientX,w=columnWidth(key),pointer=e.pointerId;
+    const drag={project,user,key,width:w,handle};v115ResizePreview=drag;handle.setPointerCapture?.(pointer);document.body.classList.add("resizing-columns");
+    const move=ev=>{if(v115ResizePreview!==drag||!v113ViewCanManage(project,user)||(ev.pointerId!==undefined&&ev.pointerId!==pointer))return;drag.width=v115ClampWidth(key,w+ev.clientX-start);applyColumnWidths();};
+    const end=(ev,save)=>{
+      if(ev?.pointerId!==undefined&&ev.pointerId!==pointer)return;
+      handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",up);handle.removeEventListener("pointercancel",cancel);handle.removeEventListener("lostpointercapture",cancel);
+      if(v115ResizePreview!==drag)return;
+      v115ResizePreview=null;document.body.classList.remove("resizing-columns");
+      if(save&&v113ViewCanManage(project,user)&&drag.width!==w)v115PersistWidth(project,key,drag.width,user);
+      applyColumnWidths();
+    };
+    const up=ev=>end(ev,true),cancel=ev=>end(ev,false);drag.cancel=()=>end(null,false);
+    handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",up);handle.addEventListener("pointercancel",cancel);handle.addEventListener("lostpointercapture",cancel);
+  });
+  handle.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();commit(columnWidth(key)+(e.key==="ArrowLeft"?-12:12));}else if(e.key==="Home"){e.preventDefault();commit(v113DefaultWidth(key));}});
+  handle.addEventListener("dblclick",e=>{e.preventDefault();commit(v113DefaultWidth(key));});return handle;
+}
+
+/* V1.15 — safe task duplication and same-workspace transfer. */
+let v115OpsTransferContext=null;
+function v115OpsAllowed(project,task,user=currentUser){
+ return user===currentUser&&!!project&&projects.includes(project)&&canSeeProject(project)&&project.tasks.includes(task)&&!task.archived;
+}
+function v115OpsClone(value){return value===undefined?undefined:JSON.parse(JSON.stringify(value));}
+function v115OpsNodes(task){return [task,...flattenSubitems(task)];}
+function v115OpsRelationValues(node){return Object.entries(node.customValues||{}).filter(([,v])=>Array.isArray(v)&&v.length>0&&v.every(r=>r&&typeof r==="object"&&typeof r.projectId==="string"&&typeof r.taskId==="string"&&typeof r.nodeId==="string"));}
+function v115OpsRefTargets(ref,source,task,ids){return ref.projectId===source.id&&ref.taskId===task.id&&ids.has(ref.nodeId);}
+function v115OpsAuditMove(project,node,direction){
+ const transfer=v115OpsTransferContext;if(!transfer||!transfer.ids.has(node.id))return null;
+ if(direction==="in"&&project===transfer.target)return transfer.source.name;
+ if(direction==="out"&&project===transfer.source)return transfer.target.name;
+ return null;
+}
+function v115OpsMoveHistory(task,source,target){
+ task.activity=[...(Array.isArray(task.activity)?task.activity:[]),{action:"Project verplaatst",from:source.name,to:target.name,author:currentUser,createdAt:new Date().toISOString()}].slice(-60);
+}
+function v115OpsDuplicate(project,task,user=currentUser){
+ if(!v115OpsAllowed(project,task,user)||!canWriteProjects())return null;
+ const ids=new Map(v115OpsNodes(task).map(node=>[node.id,newId()]));
+ const copied=v115OpsClone(task);
+ const originalNodes=v115OpsNodes(task),newNodes=v115OpsNodes(copied);
+ newNodes.forEach((node,i)=>{
+  const original=originalNodes[i];node.id=ids.get(original.id);node.status="todo";
+  if(Object.hasOwn(node,"done"))node.done=false;
+  node.comments=[];
+  if(Object.hasOwn(node,"attachments"))node.attachments=[];
+  for(const key of ["activity","flowNotifications","autoCompletedFrom","previousOpenStatus","recurrence","recurrencePreviousId","recurrenceGeneratedId"])delete node[key];
+  if(Array.isArray(node.dependsOn))node.dependsOn=node.dependsOn.map(id=>ids.get(id)||id);
+  for(const [key,refs] of v115OpsRelationValues(node))node.customValues[key]=refs.map(ref=>v115OpsRefTargets(ref,project,task,ids)?{...ref,taskId:ids.get(task.id),nodeId:ids.get(ref.nodeId)}:ref);
+  // Documents are copied as independent local text; their original update attribution stays in the source.
+  for(const column of v113AllDefinitions(project))if(column.type==="document"||column.type==="doc"){
+   const doc=node.customValues?.[column.id];if(doc&&v114DocValid(column,doc))node.customValues[column.id]={...doc,author:user,updatedAt:new Date().toISOString()};
+  }
+ });
+ copied.name=String(task.name||"Taak")+" (kopie)";copied.archived=false;copied.comments=[];copied.attachments=[];
+ const before=project.tasks,at=before.indexOf(task);project.tasks=[...before.slice(0,at+1),copied,...before.slice(at+1)];
+ if(!saveProjects()){project.tasks=before;return null;}
+ const expected=projectReadSnapshot;return {task:copied,undo(){
+  if(currentUser!==user||!projects.includes(project)||!canSeeProject(project)||!project.tasks.includes(copied)||projectReadSnapshot!==expected||JSON.stringify(projects)!==expected||!canWriteProjects())return false;
+  const live=project.tasks;project.tasks=live.filter(t=>t!==copied);if(!saveProjects()){project.tasks=live;return false;}
+  expandedTasks.delete(copied.id);homeOpenBoard(project);return true;
+ }};
+}
+function v115OpsLabel(text){return String(text??"").trim().toLocaleLowerCase("nl-NL");}
+function v115OpsCompatibleColumn(source,target,columnId){
+ const from=v113Column(source,columnId);if(!from)return null;
+ const same=c=>c.type===from.type&&!!c.archived===!!from.archived;
+ const names=v113AllDefinitions(target).filter(c=>same(c)&&v115OpsLabel(c.name)===v115OpsLabel(from.name));
+ const destination=v113Column(target,columnId);const to=destination&&same(destination)?destination:names.length===1?names[0]:null;
+ if(!to)return null;
+ if(from.type==="choice"&&!!from.multiple!==!!to.multiple)return null;
+ return {from,to};
+}
+function v115OpsConvertValue(from,to,value,target){
+ if(["status","choice"].includes(from.type)){
+  const list=v113ColumnOptions(from),options=v113ColumnOptions(to);
+  const map=id=>{
+   const original=list.find(o=>o.id===id);if(!original)throw Error("Oude keuze ontbreekt in kolom ‘"+from.name+"’.");
+   const eligible=o=>!!o.archived===!!original.archived&&v115OpsLabel(o.label)===v115OpsLabel(original.label);
+   const direct=options.find(o=>o.id===id&&eligible(o)),matches=options.filter(eligible),destination=direct||(matches.length===1?matches[0]:null);
+   if(!destination)throw Error("Keuze ‘"+original.label+"’ ontbreekt in doelkolom ‘"+to.name+"’.");return destination.id;
+  };
+  value=Array.isArray(value)?value.map(map):map(value);
+ }
+ if(!v113ValidValue(to,value,target))throw Error("De waarde in ‘"+from.name+"’ past niet in de doelkolom.");
+ return v115OpsClone(value);
+}
+function v115OpsTrashConflict(source,task,ids){
+ // A deleted subtask must restore to its original root; hidden references in the trash must not become orphaned.
+ for(const project of projects){for(const entry of Array.isArray(project.trash)?project.trash:[]){
+  if(project===source&&entry.kind==="subitem"&&entry.taskId===task.id)return true;
+  const root=entry.task||entry.node;if(!root)continue;
+  for(const node of v115OpsNodes(root)){
+   if(project===source&&planDependencies(node).some(id=>ids.has(id)))return true;
+   if(v115OpsRelationValues(node).some(([,refs])=>refs.some(ref=>v115OpsRefTargets(ref,source,task,ids))))return true;
+  }
+ }}return false;
+}
+function v115OpsMovePlan(source,task,target,group,user=currentUser){
+ const fail=reason=>({ok:false,reason});
+ if(!v115OpsAllowed(source,task,user)||!target||!projects.includes(target)||!canSeeProject(target)||source===target)return fail("Kies een ander toegankelijk project.");
+ if(source.workspaceId!==target.workspaceId)return fail("Verplaatsen kan alleen binnen dezelfde werkruimte; zo blijven de toegangsrechten gelijk.");
+ if(!target.groups.includes(group))return fail("Kies een bestaande groep in het doelproject.");
+ if(task.recurrence||task.recurrenceGeneratedId||task.recurrencePreviousId)return fail("Deze taak hoort bij een herhaalreeks. Verplaats de reeks niet naar een ander project; maak daar zo nodig een onafhankelijke kopie.");
+ const nodes=v115OpsNodes(task),ids=new Set(nodes.map(n=>n.id)),patches=[];
+ const add=(node,key,value)=>{const prev=node[key];if(JSON.stringify(prev)!==JSON.stringify(value))patches.push({node,key,prev,value,had:Object.hasOwn(node,key)});};
+ const sourceRows=planEntries(source);
+ if(nodes.some(node=>planDependencies(node).some(id=>!ids.has(id)))||sourceRows.some(row=>!ids.has(row.node.id)&&planDependencies(row.node).some(id=>ids.has(id))))return fail("Planning bevat afhankelijkheden met andere taken in het bronproject. Pas die koppelingen eerst bewust aan; onderlinge afhankelijkheden van subtaken blijven behouden.");
+ if(planEntries(target).some(row=>ids.has(row.node.id)))return fail("Het doelproject bevat al een taak of subtaak met dezelfde ID.");
+ // Custom statuses carry different IDs across boards. Match an unambiguous exact label, never silently change meaning.
+ const fromSteps=stepOptions(source),toSteps=stepOptions(target);
+ const statusMap=id=>{
+  if(typeof id!=="string"||!id.startsWith("step-"))return id;
+  const step=fromSteps.find(([key])=>key===id);if(!step)return null;
+  const matches=toSteps.filter(([key,label])=>key.startsWith("step-")&&v115OpsLabel(label)===v115OpsLabel(step[1]));
+  return matches.find(([key])=>key===id)?.[0]||(matches.length===1?matches[0][0]:null);
+ };
+ try{
+  for(const node of nodes){
+   for(const key of ["status","autoCompletedFrom","previousOpenStatus"]){const current=node[key];if(current===undefined)continue;const mapped=statusMap(current);if(mapped===null||!toSteps.some(([id])=>id===mapped))throw Error("Status ‘"+(fromSteps.find(([id])=>id===current)?.[1]||current)+"’ ontbreekt in het doelproject.");add(node,key,mapped);}
+   if(node.customValues&&typeof node.customValues==="object"&&!Array.isArray(node.customValues)){
+    const values=Object.create(null);
+    for(const [key,value] of Object.entries(node.customValues)){
+     const match=v115OpsCompatibleColumn(source,target,key);if(!match)throw Error("Maak eerst een passende kolom ‘"+(v113Column(source,key)?.name||"Oorspronkelijk veld")+"’ in het doelproject (zelfde naam, type en zichtbaarheid).");
+     if(Object.hasOwn(values,match.to.id))throw Error("Meerdere bronkolommen wijzen naar dezelfde doelkolom.");
+     let converted=v115OpsConvertValue(match.from,match.to,value,target);
+     if(match.from.type==="relation"&&Array.isArray(converted))converted=converted.map(ref=>v115OpsRefTargets(ref,source,task,ids)?{...ref,projectId:target.id}:ref);
+     values[match.to.id]=converted;
+    }
+    add(node,"customValues",values);
+   }
+  }
+  const files=(task.attachments||[]).map(file=>{
+   if(!file.columnId)return file;
+   const match=v115OpsCompatibleColumn(source,target,file.columnId);
+   if(!match||match.from.type!=="files"||match.to.type!=="files")throw Error("Maak eerst een passende bestanden­kolom ‘"+(v113Column(source,file.columnId)?.name||"Oorspronkelijke kolom")+"’ in het doelproject.");
+   return match.to.id===file.columnId?file:{...file,columnId:match.to.id};
+  });
+  add(task,"attachments",files);
+  // Keep incoming board relations pointing at the same IDs in their new project. Never edit inaccessible records.
+  for(const other of projects){for(const root of other.tasks){if(root===task)continue;
+   for(const node of v115OpsNodes(root)){
+    const relevant=v115OpsRelationValues(node).filter(([,refs])=>refs.some(ref=>v115OpsRefTargets(ref,source,task,ids)));
+    if(!relevant.length)continue;
+    if(!canSeeProject(other))throw Error("Niet alle bestaande koppelingen kunnen veilig worden bijgewerkt. Verplaatsen is daarom geblokkeerd.");
+    const values={...node.customValues};for(const [key,refs] of relevant)values[key]=refs.map(ref=>v115OpsRefTargets(ref,source,task,ids)?{...ref,projectId:target.id}:ref);
+    add(node,"customValues",values);
+   }
+  }}
+  if(v115OpsTrashConflict(source,task,ids))throw Error("Een herstelbare verwijderde taak heeft nog een koppeling met deze taak. Herstel die eerst zodat de koppeling behouden blijft.");
+ }catch(error){return fail(error.message||"De taak past niet veilig in het doelproject.");}
+ add(task,"group",group);
+ return {ok:true,ids,patches};
+}
+function v115OpsApplyPatches(patches,forward){for(const p of patches){if(forward)p.node[p.key]=p.value;else if(!p.had)delete p.node[p.key];else p.node[p.key]=p.prev;}}
+function v115OpsMove(source,task,target,group,user=currentUser){
+ const plan=v115OpsMovePlan(source,task,target,group,user);if(!plan.ok)return plan;if(!canWriteProjects())return {ok:false,reason:"Herlaad dit tabblad; de gegevens zijn gewijzigd."};
+ const fromBefore=source.tasks,toBefore=target.tasks,oldActivity=task.activity;
+ source.tasks=fromBefore.filter(t=>t!==task);target.tasks=[...toBefore,task];v115OpsApplyPatches(plan.patches,true);v115OpsMoveHistory(task,source,target);
+ const restoreActivity=old=>{if(old===undefined)delete task.activity;else task.activity=old;};
+ let saved=false;v115OpsTransferContext={source,target,ids:plan.ids};try{saved=saveProjects();}finally{v115OpsTransferContext=null;}
+ if(!saved){source.tasks=fromBefore;target.tasks=toBefore;v115OpsApplyPatches(plan.patches,false);restoreActivity(oldActivity);return {ok:false,reason:"Niet opgeslagen; bron en doel zijn ongewijzigd."};}
+ const expected=projectReadSnapshot;
+ return {ok:true,undo(){
+  if(user!==currentUser||!canSeeProject(source)||!projects.includes(source)||!v115OpsAllowed(target,task,user)||projectReadSnapshot!==expected||JSON.stringify(projects)!==expected||!canWriteProjects())return false;
+  const fromLive=source.tasks,toLive=target.tasks,activity=task.activity;
+  source.tasks=fromBefore;target.tasks=toBefore;v115OpsApplyPatches(plan.patches,false);v115OpsMoveHistory(task,target,source);
+  let undone=false;v115OpsTransferContext={source:target,target:source,ids:plan.ids};try{undone=saveProjects();}finally{v115OpsTransferContext=null;}
+  if(!undone){source.tasks=fromLive;target.tasks=toLive;v115OpsApplyPatches(plan.patches,true);restoreActivity(activity);return false;}
+  homeOpenBoard(source);return true;
+ }};
+}
+function v115OpsCloseDrawer(){const drawer=document.getElementById("task-dialog");if(drawer.open)drawer.close();}
+async function v115OpsDuplicateDialog(project,task,user){
+ if(!v115OpsAllowed(project,task,user))return;
+ if(!await confirmSite("Taak dupliceren?","Kopieert de taakstructuur, omschrijving, verantwoordelijkheden, datums, eigen veldwaarden en koppelingen. Alle statussen beginnen opnieuw op Te doen. Updates, bijlagen, historie, meldingen en herhaling worden niet gekopieerd.","Dupliceren"))return;
+ const result=v115OpsDuplicate(project,task,user);if(!result)return;v115OpsCloseDrawer();collapsedGroups.delete(project.id+"|"+result.task.group);homeOpenBoard(project);flowToast("Taak gedupliceerd · "+result.task.name,result.undo);
+}
+function v115OpsMoveDialog(source,task,user=currentUser){
+ if(!v115OpsAllowed(source,task,user))return;
+ const dialog=siteDialog("Naar een ander project",task.name+" · Verplaats inclusief subtaken, updates, bestanden en bestaande IDs. Alleen binnen deze werkruimte.","↗");
+ dialog.classList.add("v115-ops-dialog");const list=element("div","v115-ops-targets"),groupList=element("div","v115-ops-groups"),notice=element("p","v115-ops-notice"),search=element("input","v115-ops-search");search.type="search";search.placeholder="Zoek een project…";search.setAttribute("aria-label","Zoek doelproject");notice.setAttribute("aria-live","polite");
+ let selected=null,group="";const footer=element("div","delete-confirm-footer"),submit=actionButton("Verplaatsen",()=>{if(!selected||!group)return;const result=v115OpsMove(source,task,selected,group,user);if(!result.ok){notice.textContent=result.reason;return;}dialog.close();v115OpsCloseDrawer();collapsedGroups.delete(selected.id+"|"+group);homeOpenBoard(selected);flowToast("Taak verplaatst naar "+selected.name+".",result.undo);},"primary");submit.disabled=true;
+ const paintGroups=()=>{
+  groupList.replaceChildren();if(!selected){submit.disabled=true;return;}
+  groupList.appendChild(element("strong","v115-ops-label","Kies een groep"));
+  for(const name of selected.groups){const b=actionButton(name,()=>{group=name;paintGroups();},"v115-ops-group"+(group===name?" selected":""));b.setAttribute("aria-pressed",String(group===name));groupList.appendChild(b);}
+  const check=group?v115OpsMovePlan(source,task,selected,group,user):{ok:false,reason:"Kies een groep."};submit.disabled=!check.ok;notice.textContent=check.ok?"Koppelingen en veldwaarden zijn gecontroleerd. De taak verdwijnt uit het bronproject.":check.reason;
+ };
+ const paint=()=>{
+  list.replaceChildren();if(user!==currentUser||!v115OpsAllowed(source,task,user)){dialog.close();return;}
+  const matching=projects.filter(p=>p!==source&&p.workspaceId===source.workspaceId&&canSeeProject(p)&&v115OpsLabel(p.name).includes(v115OpsLabel(search.value)));
+  if(!matching.length)list.append(element("p","muted","Geen andere projecten gevonden in deze werkruimte."));
+  for(const p of matching){const b=actionButton("",()=>{selected=p;group=p.groups[0]||"";paint();paintGroups();},"v115-ops-target"+(p===selected?" selected":""));b.setAttribute("aria-pressed",String(p===selected));b.append(element("strong","",p.name),element("small","muted",p.groups.length+" groepen"));list.appendChild(b);}
+ };
+ footer.append(actionButton("Annuleren",()=>dialog.close()),submit);dialog.append(search,list,groupList,notice,footer);search.addEventListener("input",paint);dialog.addEventListener("close",()=>dialog.remove(),{once:true});paint();dialog.showModal();search.focus();
+}
+function v115OpsMenu(project,task,user=currentUser){
+ if(!v115OpsAllowed(project,task,user))return;const dialog=siteDialog("Taakopties",task.name,"⋯");dialog.classList.add("v115-ops-menu");
+ const choices=element("div","workspace-menu-actions");const add=(label,help,callback)=>{const b=actionButton("",()=>{dialog.close();callback();},"workspace-menu-option v115-ops-menu-item");b.append(element("strong","",label),element("small","muted",help));choices.append(b);};
+ add("Dupliceren","Maak een zelfstandige kopie als nieuwe taak.",()=>v115OpsDuplicateDialog(project,task,user));add("Naar ander project verplaatsen","Behoud inhoud en koppelingen binnen dezelfde werkruimte.",()=>v115OpsMoveDialog(project,task,user));
+ const del=actionButton("",()=>{dialog.close();if(v115OpsAllowed(project,task,user))v115DeleteTask(project,task);},"workspace-menu-option workspace-menu-danger v115-ops-menu-item");del.append(element("strong","","Naar prullenbak"),element("small","muted","Herstelbaar inclusief subtaken, updates en bestanden."));choices.append(del);
+ const footer=element("div","delete-confirm-footer");footer.append(actionButton("Sluiten",()=>dialog.close()));dialog.append(choices,footer);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
+}
+function v115OpsDetailMenu(project,task){
+ const b=document.getElementById("v115-task-ops");if(!b)return;
+ b.hidden=!v115OpsAllowed(project,task);b.v115OpsContext={project,task,user:currentUser};
+ if(!b.v115OpsBound){b.v115OpsBound=true;b.addEventListener("click",()=>{const c=b.v115OpsContext;if(c&&!b.hidden)v115OpsMenu(c.project,c.task,c.user);});}
+}
